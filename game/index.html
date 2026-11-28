@@ -4,37 +4,41 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>ARUNIKA UPSIDE — a gravity-flip voxel sandbox</title>
+  <meta name="description" content="Mine a floating isle, fall up to its mirror in the sky, and gather twelve crystals before the isles drift apart.">
+  <link rel="icon" href="data:,">
   <link rel="stylesheet" href="./style.css">
   <script type="importmap">{ "imports": { "three": "./vendor/three.module.min.js" } }</script>
 </head>
 <body>
   <canvas id="scene" aria-label="Arunika Upside voxel world"></canvas>
-  <div id="tint"></div>
+  <div id="tint" aria-hidden="true"></div>
 
   <!-- In-run interface -->
   <div id="hud" class="hidden" aria-live="polite">
     <header class="topbar">
       <div class="pill crystal-pill">
-        <span class="crystal-gem"></span>
+        <span class="crystal-gem" aria-hidden="true"></span>
         <span id="crystal-count">0/12</span>
         <span class="pill-label">SKY CRYSTALS</span>
       </div>
+
       <div class="clock">
         <div id="timer">10:00</div>
         <div class="clock-label">ISLES DRIFT IN</div>
       </div>
+
       <div class="pill island-pill">
         <span id="island-name">LOWER ISLE</span>
-        <span class="compass-shell"><span id="compass">&#9650;</span></span>
+        <span class="compass-shell"><span id="compass" aria-hidden="true">&#9650;</span></span>
         <span id="compass-dist">--</span>
       </div>
     </header>
 
-    <canvas id="minimap" width="168" height="168"></canvas>
+    <canvas id="minimap" width="168" height="168" aria-label="Isle scan"></canvas>
     <div id="minimap-label">ISLE SCAN</div>
 
-    <div id="crosshair"><i></i><i></i><i></i><i></i></div>
-    <div id="toast"></div>
+    <div id="crosshair" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+    <div id="toast" role="status"></div>
     <div id="flip-banner">GRAVITY INVERTED</div>
 
     <footer class="bottombar">
@@ -55,8 +59,9 @@
     <div class="title-inner">
       <div class="kicker">A GRAVITY-FLIP VOXEL SANDBOX</div>
       <h1>ARUNIKA<span>UPSIDE</span></h1>
-      <p class="tagline">Two islands. One sky between them. Twelve crystals that only fall up.</p>
-      <button id="start-button" type="button">ENTER THE ISLANDS</button>
+      <p class="tagline">Two isles. One sky between them. Twelve crystals that only fall up.</p>
+      <button id="start-button" type="button">ENTER THE ISLES</button>
+
       <div class="controls">
         <div><kbd>WASD</kbd> move</div>
         <div><kbd>SPACE</kbd> jump</div>
@@ -67,6 +72,7 @@
         <div><kbd>SHIFT</kbd> sprint</div>
         <div><kbd>R</kbd> restart</div>
       </div>
+
       <p class="fine">
         Mine the isle below, flip and mine the mirror above, and bridge the gap with what you dig.
       </p>
@@ -78,12 +84,14 @@
     <div class="panel">
       <div class="kicker" id="fail-kicker">RUN ENDED</div>
       <h2 id="fail-title">LOST TO THE VOID</h2>
-      <p id="fail-reason">You slipped past both islands. The sky has no floor.</p>
+      <p id="fail-reason">You slipped past both isles. The sky has no floor.</p>
+
       <div class="stats">
         <div><b id="fail-crystals">0/12</b><span>crystals</span></div>
         <div><b id="fail-built">0</b><span>blocks built</span></div>
         <div><b id="fail-time">0:00</b><span>survived</span></div>
       </div>
+
       <button id="retry-button" type="button">FLIP AGAIN</button>
       <p class="fine">Press R to restart.</p>
     </div>
@@ -95,17 +103,19 @@
       <div class="kicker">THE SKY ANSWERS</div>
       <h2>ALL TWELVE CRYSTALS</h2>
       <p id="win-reason">You gathered every shard from both sides of the sky.</p>
+
       <div class="stats">
         <div><b id="win-time">0:00</b><span>time left</span></div>
         <div><b id="win-built">0</b><span>blocks built</span></div>
         <div><b id="win-flips">0</b><span>flips</span></div>
       </div>
+
       <button id="again-button" type="button">DRIFT AGAIN</button>
       <p class="fine">Press R to restart.</p>
     </div>
   </div>
 
-  <div id="loading">SHAPING THE ISLANDS…</div>
+  <div id="loading">SHAPING THE ISLES…</div>
 
   <script type="module" src="./src/main.js"></script>
 </body>

@@ -1,58 +1,61 @@
 // Everything drawn over the game: the crystal counter, the clock, the island compass, the hotbar
-// with what you have mined, the build score, a two-island minimap, and the title, fail and win
-// screens. All of it is plain DOM and one 2D canvas.
+// with what you have mined, the build score, a two-isle minimap, and the title, fail and win
+// screens. All of it is plain DOM plus one 2D canvas.
 
 import { BLOCKS, swatchCss } from './blocks.js';
 
-const MINIMAP_SPAN = 60; // world units the minimap shows across
-const MINIMAP_PAD = 10;
+const SPAN = 60; // world units the minimap shows across
+const PAD = 10;
 
 export class HUD {
   constructor() {
-    const byId = (name) => document.getElementById(name);
+    const grab = (id) => document.getElementById(id);
+
     this.el = {
-      hud: byId('hud'),
-      crystalCount: byId('crystal-count'),
-      timer: byId('timer'),
-      islandName: byId('island-name'),
-      compass: byId('compass'),
-      compassDist: byId('compass-dist'),
-      minimap: byId('minimap'),
-      crosshair: byId('crosshair'),
-      toast: byId('toast'),
-      flipBanner: byId('flip-banner'),
-      hotbar: byId('hotbar'),
-      blockName: byId('block-name'),
-      score: byId('score'),
-      title: byId('title'),
-      fail: byId('fail'),
-      win: byId('win'),
-      failTitle: byId('fail-title'),
-      failKicker: byId('fail-kicker'),
-      failReason: byId('fail-reason'),
-      failCrystals: byId('fail-crystals'),
-      failBuilt: byId('fail-built'),
-      failTime: byId('fail-time'),
-      winTime: byId('win-time'),
-      winBuilt: byId('win-built'),
-      winFlips: byId('win-flips'),
-      loading: byId('loading'),
+      hud: grab('hud'),
+      crystalCount: grab('crystal-count'),
+      timer: grab('timer'),
+      islandName: grab('island-name'),
+      compass: grab('compass'),
+      compassDist: grab('compass-dist'),
+      minimap: grab('minimap'),
+      crosshair: grab('crosshair'),
+      toast: grab('toast'),
+      flipBanner: grab('flip-banner'),
+      hotbar: grab('hotbar'),
+      blockName: grab('block-name'),
+      score: grab('score'),
+      title: grab('title'),
+      fail: grab('fail'),
+      win: grab('win'),
+      failKicker: grab('fail-kicker'),
+      failTitle: grab('fail-title'),
+      failReason: grab('fail-reason'),
+      failCrystals: grab('fail-crystals'),
+      failBuilt: grab('fail-built'),
+      failTime: grab('fail-time'),
+      winTime: grab('win-time'),
+      winBuilt: grab('win-built'),
+      winFlips: grab('win-flips'),
+      loading: grab('loading'),
     };
 
-    this.ctx = this.el.minimap.getContext('2d');
+    this.paint = this.el.minimap.getContext('2d');
     this.slots = [];
-    this.countEls = [];
+    this.counts = [];
     this.selected = -1;
-    this.terrainCache = null;
+    this.footprint = null;
     this.toastTimer = 0;
-    this.flipTimer = 0;
-    this.buildHotbar();
+    this.bannerTimer = 0;
+
+    this.fillHotbar();
   }
 
-  /** Eight slots, one for each solid material, filled from the palette at startup. */
-  buildHotbar() {
+  /** Eight slots, one per solid material, filled from the palette at startup. */
+  fillHotbar() {
     for (let index = 0; index < 8; index += 1) {
       const block = BLOCKS[index + 1];
+
       const slot = document.createElement('div');
       slot.className = 'slot';
 
@@ -72,7 +75,7 @@ export class HUD {
       slot.dataset.id = String(block.id);
       this.el.hotbar.append(slot);
       this.slots.push(slot);
-      this.countEls.push(count);
+      this.counts.push(count);
     }
   }
 
@@ -80,7 +83,7 @@ export class HUD {
     if (this.selected === index) return;
     this.selected = index;
     this.slots.forEach((slot, i) => slot.classList.toggle('selected', i === index));
-    this.el.blockName.textContent = BLOCKS[index + 1]?.name ?? '';
+    this.el.blockName.textContent = BLOCKS[index + 1] ? BLOCKS[index + 1].name : '';
   }
 
   showScreen(name) {
@@ -96,8 +99,9 @@ export class HUD {
 
     this.el.crystalCount.textContent = `${crystals}/${total}`;
 
-    const minutes = Math.floor(Math.max(0, timeLeft) / 60);
-    const seconds = Math.floor(Math.max(0, timeLeft) % 60);
+    const safe = Math.max(0, timeLeft);
+    const minutes = Math.floor(safe / 60);
+    const seconds = Math.floor(safe % 60);
     this.el.timer.textContent = `${minutes}:${String(seconds).padStart(2, '0')}`;
     this.el.timer.classList.toggle('urgent', timeLeft <= 60);
 
@@ -109,7 +113,7 @@ export class HUD {
     this.setSelected(selected);
     for (let i = 0; i < 8; i += 1) {
       const held = counts[i + 1] ?? 0;
-      this.countEls[i].textContent = String(held);
+      this.counts[i].textContent = String(held);
       this.slots[i].classList.toggle('empty', held === 0);
     }
   }
@@ -128,12 +132,12 @@ export class HUD {
     this.toastTimer = window.setTimeout(() => el.classList.remove('show'), 1700);
   }
 
-  flipFlash(text = 'GRAVITY INVERTED') {
+  flash(text = 'GRAVITY INVERTED') {
     const el = this.el.flipBanner;
     el.textContent = text;
     el.classList.add('show');
-    window.clearTimeout(this.flipTimer);
-    this.flipTimer = window.setTimeout(() => el.classList.remove('show'), 850);
+    window.clearTimeout(this.bannerTimer);
+    this.bannerTimer = window.setTimeout(() => el.classList.remove('show'), 850);
   }
 
   showFail({ title, kicker, reason, crystals, built, survived }) {
@@ -154,17 +158,17 @@ export class HUD {
   }
 
   /**
-   * Paint the isle footprint once into an offscreen canvas, then each frame stamp it and draw the
-   * live layer: uncollected crystals, the player arrow and the compass letter.
+   * Paint the isle footprint once into an offscreen canvas, then stamp it each frame and draw the
+   * live layer: crystals still waiting, the player arrow and the north mark.
    */
   drawMinimap(world, player, crystals) {
     const canvas = this.el.minimap;
     const size = canvas.width;
-    const scale = (size - MINIMAP_PAD * 2) / MINIMAP_SPAN;
-    const sx = (x) => size / 2 + x * scale;
-    const sz = (z) => size / 2 + z * scale;
+    const scale = (size - PAD * 2) / SPAN;
+    const screenX = (x) => size / 2 + x * scale;
+    const screenZ = (z) => size / 2 + z * scale;
 
-    if (!this.terrainCache || this.terrainCache.world !== world) {
+    if (!this.footprint || this.footprint.world !== world) {
       const base = document.createElement('canvas');
       base.width = size;
       base.height = size;
@@ -177,41 +181,42 @@ export class HUD {
       ctx.lineWidth = 1;
       for (let ring = 1; ring <= 2; ring += 1) {
         ctx.beginPath();
-        ctx.arc(size / 2, size / 2, (size / 2 - MINIMAP_PAD) * (ring / 2.4), 0, Math.PI * 2);
+        ctx.arc(size / 2, size / 2, (size / 2 - PAD) * (ring / 2.4), 0, Math.PI * 2);
         ctx.stroke();
       }
 
       const columns = Array.from(world.columns.keys());
+
       ctx.fillStyle = 'rgba(118, 168, 108, 0.42)';
-      for (const key of columns) {
-        const [x, z] = key.split(',').map(Number);
-        ctx.fillRect(sx(x) - 1.6, sz(z) - 1.6, 3.2, 3.2);
+      for (const column of columns) {
+        const [x, z] = column.split(',').map(Number);
+        ctx.fillRect(screenX(x) - 1.6, screenZ(z) - 1.6, 3.2, 3.2);
       }
 
-      // Both islands share this footprint; the rim is traced so a player can read the edge.
+      // Both isles share this footprint; the rim is traced so the edge is readable.
       ctx.fillStyle = 'rgba(190, 150, 240, 0.85)';
-      for (const key of columns) {
-        const [x, z] = key.split(',').map(Number);
-        const onRim =
+      for (const column of columns) {
+        const [x, z] = column.split(',').map(Number);
+        const rim =
           !world.columns.has(`${x + 2},${z}`) ||
           !world.columns.has(`${x - 2},${z}`) ||
           !world.columns.has(`${x},${z + 2}`) ||
           !world.columns.has(`${x},${z - 2}`);
-        if (onRim) ctx.fillRect(sx(x) - 2, sz(z) - 2, 4, 4);
+        if (rim) ctx.fillRect(screenX(x) - 2, screenZ(z) - 2, 4, 4);
       }
 
-      this.terrainCache = { world, canvas: base };
+      this.footprint = { world, canvas: base };
     }
 
-    const ctx = this.ctx;
+    const ctx = this.paint;
     ctx.clearRect(0, 0, size, size);
-    ctx.drawImage(this.terrainCache.canvas, 0, 0);
+    ctx.drawImage(this.footprint.canvas, 0, 0);
 
-    // Crystals: little diamonds, glowing while they wait to be taken.
     for (const crystal of crystals) {
       if (crystal.collected) continue;
-      const cx = sx(crystal.x);
-      const cz = sz(crystal.z);
+
+      const cx = screenX(crystal.x);
+      const cz = screenZ(crystal.z);
       ctx.fillStyle = '#bdf9ff';
       ctx.shadowColor = '#8fe6ef';
       ctx.shadowBlur = 8;
@@ -225,9 +230,8 @@ export class HUD {
       ctx.shadowBlur = 0;
     }
 
-    // The player, as an arrow pointing where the camera looks.
     ctx.save();
-    ctx.translate(sx(player.pos.x), sz(player.pos.z));
+    ctx.translate(screenX(player.pos.x), screenZ(player.pos.z));
     ctx.rotate(-player.yaw);
     ctx.fillStyle = player.gravityDir === 1 ? '#b8f2c9' : '#f2a2bd';
     ctx.beginPath();

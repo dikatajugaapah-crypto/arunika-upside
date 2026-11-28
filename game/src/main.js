@@ -1,11 +1,11 @@
 // ARUNIKA UPSIDE — entry point.
 //
-// The run: mine the lower island, press F to fall up onto its mirror, mine there too, and build
+// The run: mine the lower isle, press F to fall up onto its mirror, mine there too, and build
 // across the sky with what you dug. Twelve sky crystals hang on both sides. The clock is ten
 // minutes, and the void above and below is what ends a run early.
 //
-//   ?shot=start|play|flip|end   stage a still scene for a screenshot
-//   ?seed=N                     rebuild the islands from another seed (default is fixed)
+//   ?shot=title|mining|flip|bridge   stage a still scene for a screenshot
+//   ?seed=N                          rebuild the isles from another seed (fixed by default)
 
 import * as THREE from 'three';
 import { VoxelWorld, MIRROR_Y } from './world.js';
@@ -22,6 +22,7 @@ const VOID_LOW = -44;
 const VOID_HIGH = 140;
 const REACH = 5.2;
 const TOTAL_CRYSTALS = 12;
+const START_STOCK = { 1: 12, 6: 6, 5: 4, 8: 3 };
 
 const params = new URLSearchParams(window.location.search);
 const shot = params.get('shot');
@@ -54,14 +55,14 @@ const state = {
   placed: 0,
   flips: 0,
   selected: 0,
-  counts: { 1: 12, 6: 6, 5: 4, 8: 3 },
+  counts: { ...START_STOCK },
   frozen: Boolean(shot),
-  lastMine: 0,
-  lastPlace: 0,
+  sinceMine: 0,
+  sincePlace: 0,
   flipCooldown: 0,
   frame: 0,
   upSign: 1,
-  lastHud: 0,
+  sinceHud: 1,
 };
 
 if (shot) document.body.classList.add('shot');
@@ -69,7 +70,7 @@ if (shot) document.body.classList.add('shot');
 const input = { forward: false, back: false, left: false, right: false, jump: false, sprint: false };
 const mouse = { left: false, right: false };
 
-// Aim feedback: a wire box around the block under the crosshair, and the block in hand.
+// Aim feedback: a wire box around the block under the crosshair, plus the block in hand.
 const highlight = new THREE.LineSegments(
   new THREE.EdgesGeometry(new THREE.BoxGeometry(1.004, 1.004, 1.004)),
   new THREE.LineBasicMaterial({ color: 0xeaffff, transparent: true, opacity: 0.85 }),
@@ -87,67 +88,64 @@ heldBlock.scale.setScalar(0.62);
 heldBlock.visible = false;
 camera.add(heldBlock);
 
-function resize() {
+function fitViewport() {
   const width = window.innerWidth;
   const height = window.innerHeight;
   renderer.setSize(width, height, false);
   camera.aspect = width / height;
   camera.updateProjectionMatrix();
 }
-window.addEventListener('resize', resize);
-resize();
+window.addEventListener('resize', fitViewport);
+fitViewport();
 
 // ---------- run lifecycle ----------
 
-function rebuildWorld() {
-  scene.remove(world.group);
-  world.group.traverse((child) => {
-    if (child.geometry) child.geometry.dispose();
-  });
-  world = new VoxelWorld(seed);
-  scene.add(world.group);
-  player.world = world;
-  player.respawn();
-  effects.update(0.001);
-}
-
-function startGame({ pointer = true } = {}) {
+function resetRun() {
   state.phase = 'play';
   state.elapsed = 0;
   state.timeLeft = ROUND_SECONDS;
   state.placed = 0;
   state.flips = 0;
   state.selected = 0;
-  state.counts = { 1: 12, 6: 6, 5: 4, 8: 3 };
+  state.counts = { ...START_STOCK };
   state.upSign = 1;
+  state.sinceMine = 0;
+  state.sincePlace = 0;
+  state.flipCooldown = 0;
   world.resetCrystals();
   player.respawn();
   hud.showScreen('play');
-  heldBlock.visible = true;
   hud.setSelected(0);
-  hud.toast('Mine the lower isle — then press F to fall up.');
+  heldBlock.visible = true;
   heldBlock.material.color.setHex(BLOCKS[1].hex);
+}
+
+function startGame({ pointer = true } = {}) {
+  resetRun();
+  hud.toast('Mine the lower isle — then press F to fall up.');
   audio.startAmbience();
   audio.ui();
   if (pointer) canvas.requestPointerLock?.();
 }
 
-function endGame(kind, reason) {
+function finish(kind, reason) {
   if (state.phase !== 'play') return;
+
+  heldBlock.visible = false;
+  document.exitPointerLock?.();
+
   if (kind === 'win') {
     state.phase = 'win';
-    heldBlock.visible = false;
-    document.exitPointerLock?.();
     hud.showWin({ timeLeft: state.timeLeft, built: state.placed, flips: state.flips });
     audio.win();
     return;
   }
+
   state.phase = 'fail';
-  heldBlock.visible = false;
-  document.exitPointerLock?.();
   hud.showFail({
     kicker: reason.kicker,
     title: reason.title,
+    text: reason.text,
     reason: reason.text,
     crystals: TOTAL_CRYSTALS - world.remainingCrystals(),
     built: state.placed,
@@ -158,7 +156,7 @@ function endGame(kind, reason) {
 
 // ---------- input ----------
 
-const MOVE_KEYS = {
+const MOVES = {
   KeyW: 'forward', ArrowUp: 'forward',
   KeyS: 'back', ArrowDown: 'back',
   KeyA: 'left', ArrowLeft: 'left',
@@ -166,8 +164,8 @@ const MOVE_KEYS = {
 };
 
 window.addEventListener('keydown', (event) => {
-  if (MOVE_KEYS[event.code]) {
-    input[MOVE_KEYS[event.code]] = true;
+  if (MOVES[event.code]) {
+    input[MOVES[event.code]] = true;
     if (event.code.startsWith('Arrow')) event.preventDefault();
     return;
   }
@@ -195,7 +193,7 @@ window.addEventListener('keydown', (event) => {
 });
 
 window.addEventListener('keyup', (event) => {
-  if (MOVE_KEYS[event.code]) input[MOVE_KEYS[event.code]] = false;
+  if (MOVES[event.code]) input[MOVES[event.code]] = false;
   if (event.code === 'Space') input.jump = false;
   if (event.code === 'ShiftLeft' || event.code === 'ShiftRight') input.sprint = false;
 });
@@ -203,16 +201,15 @@ window.addEventListener('keyup', (event) => {
 function selectSlot(index) {
   state.selected = index;
   const block = BLOCKS[index + 1];
-  heldBlock.material.color.setHex(block.top ?? block.hex);
+  heldBlock.material.color.setHex(block.top);
   hud.setSelected(index);
   audio.ui();
 }
 
 window.addEventListener('mousemove', (event) => {
   if (document.pointerLockElement !== canvas) return;
-  const sensitivity = 0.0023;
-  player.yaw -= event.movementX * sensitivity;
-  player.pitch -= event.movementY * sensitivity;
+  player.yaw -= event.movementX * 0.0023;
+  player.pitch -= event.movementY * 0.0023;
   player.pitch = Math.max(-1.52, Math.min(1.52, player.pitch));
 });
 
@@ -249,14 +246,16 @@ function flipGravity() {
     hud.toast('The air is still settling.');
     return;
   }
+
   state.flipCooldown = 0.75;
   player.flip();
   state.flips += 1;
   state.upSign = player.gravityDir;
+
   const eye = player.eye;
   effects.flipBurst(eye.x, eye.y, eye.z, player.gravityDir);
   audio.flip();
-  hud.flipFlash(player.gravityDir === -1 ? 'GRAVITY INVERTED — FALLING UP' : 'GRAVITY RESTORED');
+  hud.flash(player.gravityDir === -1 ? 'GRAVITY INVERTED — FALLING UP' : 'GRAVITY RESTORED');
 }
 
 function aim() {
@@ -265,21 +264,24 @@ function aim() {
 
 function mineBlock() {
   if (state.phase !== 'play') return;
+
   const hit = aim();
   if (!hit) return;
+
   const id = world.get(hit.x, hit.y, hit.z);
   if (id === AIR) return;
 
   world.set(hit.x, hit.y, hit.z, AIR);
   state.counts[id] = (state.counts[id] ?? 0) + 1;
-  effects.blockBreak(hit.x, hit.y, hit.z, BLOCKS[id].top ?? BLOCKS[id].hex);
+  effects.blockBreak(hit.x, hit.y, hit.z, BLOCKS[id].top);
   audio.mine(id);
   hud.toast(`+1 ${blockName(id)}`);
-  state.lastMine = 0;
+  state.sinceMine = 0;
 }
 
 function placeBlock() {
   if (state.phase !== 'play') return;
+
   const hit = aim();
   if (!hit) return;
 
@@ -296,11 +298,11 @@ function placeBlock() {
   if (world.get(x, y, z) !== AIR) return;
 
   const half = 0.3;
-  const insideSelf =
+  const overlapsPlayer =
     x + 1 > player.pos.x - half && x < player.pos.x + half &&
     y + 1 > player.pos.y && y < player.pos.y + PLAYER_HEIGHT &&
     z + 1 > player.pos.z - half && z < player.pos.z + half;
-  if (insideSelf) {
+  if (overlapsPlayer) {
     hud.toast('Not inside yourself.');
     audio.deny();
     return;
@@ -309,21 +311,23 @@ function placeBlock() {
   world.set(x, y, z, id);
   state.counts[id] -= 1;
   state.placed += 1;
-  effects.spawn(x + 0.5, y + 0.5, z + 0.5, BLOCKS[id].top ?? BLOCKS[id].hex, {
-    count: 5, speed: 1.2, up: 0.2, life: 0.35, gravity: 0,
+  effects.spawn(x + 0.5, y + 0.5, z + 0.5, BLOCKS[id].top, {
+    count: 5, speed: 1.2, lift: 0.2, life: 0.35, pull: 0,
   });
   audio.place();
-  state.lastPlace = 0;
+  state.sincePlace = 0;
 }
 
 function collectNearby() {
   if (state.phase !== 'play') return;
+
   const cx = player.pos.x;
   const cy = player.pos.y + PLAYER_HEIGHT / 2;
   const cz = player.pos.z;
 
   for (const crystal of world.crystals) {
     if (crystal.collected) continue;
+
     const dx = crystal.node.position.x - cx;
     const dy = crystal.node.position.y - cy;
     const dz = crystal.node.position.z - cz;
@@ -334,7 +338,7 @@ function collectNearby() {
     effects.crystalBurst(crystal.node.position.x, crystal.node.position.y, crystal.node.position.z);
     audio.crystal(taken - 1);
     hud.toast(`Sky crystal ${taken}/${TOTAL_CRYSTALS}`);
-    if (taken >= TOTAL_CRYSTALS) endGame('win', null);
+    if (taken >= TOTAL_CRYSTALS) finish('win', null);
   }
 }
 
@@ -342,21 +346,22 @@ function collectNearby() {
 
 function stageScene() {
   if (!shot) return;
-  if (shot === 'start') {
+
+  if (shot === 'title') {
     state.phase = 'title';
     hud.showScreen('title');
     return;
   }
 
-  startGame({ pointer: false });
+  resetRun();
   state.frozen = true;
   hud.el.loading.classList.add('hidden');
 
-  if (shot === 'play') {
-    // A working face on the lower isle: a carved quarry, placed bricks, full HUD.
-    player.pos.set(6.5, (world.surfaceTopAt(6, 4) ?? 3) + 1.02, 6.5);
-    player.yaw = -2.35;
-    player.pitch = -0.22;
+  if (shot === 'mining') {
+    // A working face on the lower isle: a carved quarry, freshly placed bricks, full HUD.
+    player.pos.set(10.5, (world.surfaceTopAt(10, 10) ?? 3) + 2.0, 10.5);
+    player.yaw = 0.69;
+    player.pitch = -0.42;
     state.selected = 3;
     hud.setSelected(3);
     heldBlock.material.color.setHex(BLOCKS[4].hex);
@@ -371,15 +376,15 @@ function stageScene() {
       world.set(bx, top, 4, AIR);
       world.set(bx, top - 1, 4, AIR);
     }
-    for (let i = 0; i < 3; i += 1) world.set(4 + i, (world.surfaceTopAt(4 + i, 3) ?? 3) + 1, 3, 8);
-    world.collectCrystal(world.crystals[0]);
-    world.collectCrystal(world.crystals[1]);
-    world.collectCrystal(world.crystals[4]);
-    world.flushDirty(64);
+    for (let i = 0; i < 3; i += 1) {
+      world.set(4 + i, (world.surfaceTopAt(4 + i, 3) ?? 3) + 1, 3, 8);
+    }
+    [0, 1, 4].forEach((index) => world.collectCrystal(world.crystals[index]));
+    world.flushDirty(96);
   }
 
   if (shot === 'flip') {
-    // The twist caught mid-fall: gravity up, the player rising between the islands.
+    // The twist caught mid-fall: gravity up, the player rising between the isles.
     player.pos.set(-9.0, 30.0, 14.0);
     player.vel.set(0, -6, 0);
     player.gravityDir = -1;
@@ -393,33 +398,28 @@ function stageScene() {
     state.placed = 26;
     state.timeLeft = 301;
     state.flips = 3;
-    for (let i = 0; i < 4; i += 1) world.collectCrystal(world.crystals[i]);
-    world.collectCrystal(world.crystals[5]);
-    world.collectCrystal(world.crystals[8]);
-    world.flushDirty(64);
-    hud.flipFlash('GRAVITY INVERTED — FALLING UP');
+    [0, 1, 2, 3, 5, 8].forEach((index) => world.collectCrystal(world.crystals[index]));
+    world.flushDirty(96);
+    hud.flash('GRAVITY INVERTED — FALLING UP');
   }
 
-  if (shot === 'end') {
-    // Eleven taken; a player-built skyglass bridge runs out to the last crystal.
-    const target = world.crystals[8];
-    const y = Math.floor(target.baseY + 1.0);
-    const startX = target.x - 6;
-    for (let i = 0; i < 6; i += 1) {
-      const bx = Math.floor(startX + i);
-      const bz = Math.floor(target.z);
-      world.set(bx, y, bz, i % 2 === 0 ? 8 : 5);
-      if (i < 4) world.set(bx, y + 1, bz, 5);
+  if (shot === 'bridge') {
+    // Eleven taken; a player-built walkway of cloudbark and skyglass spans the open sky, the last
+    // crystal hanging just off its far end.
+    const y = 44;
+    for (let i = 0; i < 16; i += 1) {
+      const bx = -13 + i;
+      world.set(bx, y, 2, i % 2 === 0 ? 6 : 5);
+      world.set(bx, y, 3, i % 3 === 0 ? 7 : 5);
     }
-    world.flushDirty(64);
+    world.flushDirty(128);
 
-    // Stand beneath the bridge, hanging from it, and look along it to the last crystal.
-    player.pos.set(target.x - 5.5, y - 1.7, target.z + 2.5);
-    player.gravityDir = -1;
-    state.upSign = -1;
+    player.pos.set(-11.5, y + 1.02, 2.5);
+    player.gravityDir = 1;
+    state.upSign = 1;
     player.vel.set(0, 0, 0);
-    player.yaw = -1.1;
-    player.pitch = 0.06;
+    player.yaw = -Math.PI / 2;
+    player.pitch = 0.03;
     state.selected = 2;
     hud.setSelected(2);
     heldBlock.material.color.setHex(BLOCKS[3].hex);
@@ -428,7 +428,7 @@ function stageScene() {
     state.timeLeft = 76;
     state.flips = 5;
     world.crystals.forEach((crystal, index) => {
-      if (index !== 8) world.collectCrystal(crystal);
+      if (index !== 4) world.collectCrystal(crystal);
     });
   }
 }
@@ -436,19 +436,20 @@ function stageScene() {
 // ---------- frame loop ----------
 
 const clock = new THREE.Clock();
-const lookTarget = new THREE.Vector3();
+const lookAt = new THREE.Vector3();
 
 function updateCamera(dt) {
   const eye = player.eye;
   const sway = player.onGround ? Math.sin(player.bob * 2.2) * 0.035 : 0;
   camera.position.set(eye.x, eye.y + sway, eye.z);
 
-  // The camera's up vector eases across zero when gravity flips, so the world rolls over.
+  // Ease the camera's up vector across zero, so a flip rolls the picture rather than cutting it.
   state.upSign += (player.gravityDir - state.upSign) * Math.min(1, dt * 9);
   camera.up.set(0, state.upSign, 0);
 
-  lookTarget.copy(player.lookDirection);
-  camera.lookAt(eye.x + lookTarget.x, eye.y + lookTarget.y, eye.z + lookTarget.z);
+  const dir = player.lookDirection;
+  lookAt.set(eye.x + dir.x, eye.y + dir.y, eye.z + dir.z);
+  camera.lookAt(lookAt);
 }
 
 function updateAim() {
@@ -463,9 +464,9 @@ function updateAim() {
 }
 
 function updateCompass() {
+  const eyeY = player.pos.y + PLAYER_HEIGHT / 2;
   let nearest = null;
   let best = Infinity;
-  const eyeY = player.pos.y + PLAYER_HEIGHT / 2;
 
   for (const crystal of world.crystals) {
     if (crystal.collected) continue;
@@ -483,59 +484,53 @@ function updateCompass() {
   else hud.setCompass(0, 0);
 }
 
+function orbitTitle(dt, speed, height) {
+  const orbit = state.elapsed * speed;
+  camera.position.set(Math.cos(orbit) * 78, height + Math.sin(orbit * 0.7) * 4, Math.sin(orbit) * 78);
+  camera.up.set(0, 1, 0);
+  camera.lookAt(0, 28, 0);
+  state.elapsed += dt;
+}
+
 function tick() {
   const dt = Math.min(clock.getDelta(), 0.05);
   state.frame += 1;
-  const playing = state.phase === 'play';
 
   if (state.phase === 'title') {
-    // A slow orbit wide enough to hold both islands in frame.
-    const orbit = state.elapsed * 0.055;
-    camera.position.set(Math.cos(orbit) * 76, 43 + Math.sin(orbit * 0.7) * 5, Math.sin(orbit) * 76);
-    camera.up.set(0, 1, 0);
-    camera.lookAt(0, 23, 0);
-    state.elapsed += dt;
-  } else if (shot && state.frozen) {
-    // A staged still: hold the pose and let the sky and crystals breathe.
-    if (shot === 'start') {
-      const orbit = state.elapsed * 0.02;
-      camera.position.set(Math.cos(orbit) * 74, 42, Math.sin(orbit) * 74);
-      camera.up.set(0, 1, 0);
-      camera.lookAt(0, 23, 0);
-      state.elapsed += dt;
-    } else {
-      updateCamera(dt);
-    }
-  } else if (playing) {
+    orbitTitle(dt, shot ? 0.02 : 0.055, shot ? 26 : 32);
+  } else if (state.frozen) {
+    if (shot === 'title') orbitTitle(dt, 0.02, 26);
+    else updateCamera(dt);
+  } else if (state.phase === 'play') {
     player.step(dt, input);
     updateCamera(dt);
 
     state.flipCooldown = Math.max(0, state.flipCooldown - dt);
-    state.lastMine += dt;
-    state.lastPlace += dt;
+    state.sinceMine += dt;
+    state.sincePlace += dt;
     state.timeLeft -= dt;
     state.elapsed += dt;
 
-    if (mouse.left && state.lastMine > 0.18) mineBlock();
-    if (mouse.right && state.lastPlace > 0.2) placeBlock();
+    if (mouse.left && state.sinceMine > 0.18) mineBlock();
+    if (mouse.right && state.sincePlace > 0.2) placeBlock();
 
     collectNearby();
 
     if (state.timeLeft <= 0) {
       state.timeLeft = 0;
-      endGame('fail', {
+      finish('fail', {
         kicker: 'TIME',
         title: 'THE ISLES DRIFTED APART',
-        text: 'Ten minutes gone, and the sky let go of both islands. The crystals scatter back into the dark.',
+        text: 'Ten minutes gone, and the sky let go of both isles. The crystals scatter back into the dark.',
       });
     } else if (player.pos.y < VOID_LOW) {
-      endGame('fail', {
+      finish('fail', {
         kicker: 'THE VOID BELOW',
         title: 'LOST TO THE VOID',
         text: 'You fell past the lower isle with nowhere left to flip. The sky below has no floor.',
       });
     } else if (player.pos.y > VOID_HIGH) {
-      endGame('fail', {
+      finish('fail', {
         kicker: 'THE VOID ABOVE',
         title: 'LOST TO THE VOID',
         text: 'You rose past the mirror isle and kept climbing. The sky above has no ceiling.',
@@ -552,15 +547,14 @@ function tick() {
 
     if (state.phase === 'play') {
       updateCompass();
-      state.lastHud += dt;
-      if (state.lastHud > 0.1 || shot) {
-        state.lastHud = 0;
+      state.sinceHud += dt;
+      if (state.sinceHud > 0.1 || shot) {
+        state.sinceHud = 0;
         hud.update({
           crystals: TOTAL_CRYSTALS - world.remainingCrystals(),
           total: TOTAL_CRYSTALS,
           timeLeft: state.timeLeft,
           placed: state.placed,
-          island: player.pos.y > MIRROR_Y / 2 ? 'upper' : 'lower',
           gravityDir: player.gravityDir,
           selected: state.selected,
           counts: state.counts,
@@ -578,10 +572,10 @@ function tick() {
   heldBlock.position.y = -0.34 + Math.sin(state.elapsed * 2.1) * 0.008;
   renderer.render(scene, camera);
 
-  if (shot && state.frame === 4) window.__shotReady = true;
+  if (shot && state.frame === 6) window.__shotReady = true;
 }
 
 window.__shotReady = false;
-renderer.setAnimationLoop(tick);
 stageScene();
-hud.showScreen(shot && shot !== 'start' ? 'play' : 'title');
+hud.showScreen(shot && shot !== 'title' ? 'play' : 'title');
+renderer.setAnimationLoop(tick);

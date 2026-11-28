@@ -1,5 +1,6 @@
-/* ARUNIKA UPSIDE — interface skin: twilight indigo, crystal cyan, ember rose.
-   The world is the hero; every panel here is a thin translucent plate laid over it. */
+/* ARUNIKA UPSIDE — interface skin.
+   Twilight indigo plates, crystal cyan accents, ember rose for danger. The world is the hero, so
+   every panel is a thin translucent layer laid over it. */
 
 :root {
   --ink: #070b16;
@@ -34,7 +35,7 @@ html, body {
   height: 100%;
 }
 
-/* Vignette and a faint cool wash so the HUD always reads over bright sky. */
+/* A vignette and a cool wash, so HUD text reads against bright sky. */
 #tint {
   position: fixed;
   inset: 0;
@@ -93,7 +94,10 @@ html, body {
   animation: gemPulse 2.6s ease-in-out infinite;
 }
 
-#crystal-count { font-size: 15px; letter-spacing: 0.12em; }
+#crystal-count {
+  font-size: 15px;
+  letter-spacing: 0.12em;
+}
 
 .clock { text-align: center; }
 
@@ -103,16 +107,22 @@ html, body {
   text-shadow: 0 2px 18px rgba(6, 10, 22, 0.75);
 }
 
-#timer.urgent { color: var(--rose); animation: urgent 1s steps(2, end) infinite; }
+#timer.urgent {
+  color: var(--rose);
+  animation: urgent 1s steps(2, end) infinite;
+}
 
 .clock-label {
+  margin-top: 2px;
   font-size: 8px;
   letter-spacing: 0.34em;
   color: var(--muted);
-  margin-top: 2px;
 }
 
-.island-pill #island-name { letter-spacing: 0.16em; font-size: 12px; }
+.island-pill #island-name {
+  font-size: 12px;
+  letter-spacing: 0.16em;
+}
 
 .compass-shell {
   display: inline-flex;
@@ -131,7 +141,12 @@ html, body {
   transition: transform 0.18s linear;
 }
 
-#compass-dist { font-size: 11px; color: var(--muted); min-width: 34px; text-align: right; }
+#compass-dist {
+  min-width: 34px;
+  font-size: 11px;
+  color: var(--muted);
+  text-align: right;
+}
 
 #crosshair {
   position: absolute;
@@ -170,7 +185,10 @@ html, body {
   transition: opacity 0.22s ease, transform 0.22s ease;
 }
 
-#toast.show { opacity: 1; transform: translate(-50%, 0); }
+#toast.show {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
 
 #flip-banner {
   position: absolute;
@@ -185,7 +203,10 @@ html, body {
   transition: opacity 0.25s ease, transform 0.25s ease;
 }
 
-#flip-banner.show { opacity: 1; transform: translate(-50%, 0) scale(1); }
+#flip-banner.show {
+  opacity: 1;
+  transform: translate(-50%, 0) scale(1);
+}
 
 .bottombar {
   position: absolute;
@@ -201,19 +222,23 @@ html, body {
 
 .hotbar-wrap { text-align: center; }
 
-#hotbar { display: flex; gap: 6px; justify-content: center; }
+#hotbar {
+  display: flex;
+  gap: 6px;
+  justify-content: center;
+}
 
 .slot {
   position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   width: 52px;
   height: 52px;
   border-radius: 10px;
   border: 1px solid rgba(150, 210, 235, 0.18);
   background: rgba(9, 16, 30, 0.55);
   backdrop-filter: blur(8px);
-  display: flex;
-  align-items: center;
-  justify-content: center;
   transition: transform 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease;
 }
 
@@ -262,10 +287,18 @@ html, body {
   padding-bottom: 4px;
 }
 
-.score b { font-size: 24px; letter-spacing: 0.08em; }
-.score-label { font-size: 8px; letter-spacing: 0.28em; color: var(--muted); }
+.score b {
+  font-size: 24px;
+  letter-spacing: 0.08em;
+}
 
-/* ---------- title screen ---------- */
+.score-label {
+  font-size: 8px;
+  letter-spacing: 0.28em;
+  color: var(--muted);
+}
+
+/* ---------- title, fail and win screens ---------- */
 
 .screen {
   position: fixed;
@@ -274,20 +307,22 @@ html, body {
   align-items: center;
   justify-content: center;
   padding: 24px;
-  background:
-    radial-gradient(90% 70% at 50% 40%, rgba(9, 16, 32, 0.35), rgba(6, 10, 22, 0.85) 100%);
-  backdrop-filter: blur(2px);
+  background: radial-gradient(90% 70% at 50% 40%, rgba(9, 16, 32, 0.3), rgba(6, 10, 22, 0.82) 100%);
+  backdrop-filter: blur(1.5px);
   z-index: 5;
 }
 
-.title-inner { max-width: 760px; text-align: center; }
+.title-inner {
+  max-width: 760px;
+  text-align: center;
+}
 
 .kicker {
+  margin-bottom: 14px;
   font-family: var(--mono);
   font-size: 10px;
   letter-spacing: 0.42em;
   color: var(--cyan);
-  margin-bottom: 14px;
 }
 
 h1 {
@@ -398,7 +433,7 @@ kbd {
   color: var(--muted);
 }
 
-/* ---------- fail and win panels ---------- */
+/* ---------- panels ---------- */
 
 .panel {
   width: min(560px, 100%);
@@ -406,8 +441,7 @@ kbd {
   text-align: center;
   border-radius: 20px;
   border: 1px solid var(--edge);
-  background:
-    linear-gradient(170deg, rgba(18, 28, 48, 0.92), rgba(8, 14, 28, 0.94));
+  background: linear-gradient(170deg, rgba(18, 28, 48, 0.92), rgba(8, 14, 28, 0.94));
   box-shadow: 0 30px 80px rgba(4, 8, 18, 0.65), inset 0 1px 0 rgba(180, 220, 240, 0.08);
 }
 
@@ -429,6 +463,7 @@ kbd {
 #fail .kicker { color: var(--rose); }
 
 .win-panel { border-color: rgba(143, 230, 239, 0.4); }
+
 .win-panel h2 {
   background: linear-gradient(100deg, var(--cyan), #e6f7ff 45%, var(--rose));
   -webkit-background-clip: text;
@@ -444,9 +479,23 @@ kbd {
   font-family: var(--mono);
 }
 
-.stats div { display: flex; flex-direction: column; gap: 6px; }
-.stats b { font-size: 22px; font-weight: 500; letter-spacing: 0.06em; }
-.stats span { font-size: 8px; letter-spacing: 0.24em; color: var(--muted); }
+.stats div {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.stats b {
+  font-size: 22px;
+  font-weight: 500;
+  letter-spacing: 0.06em;
+}
+
+.stats span {
+  font-size: 8px;
+  letter-spacing: 0.24em;
+  color: var(--muted);
+}
 
 #loading {
   position: fixed;
@@ -487,4 +536,3 @@ kbd {
 
 /* Staged screenshots hold their pose; no cursor is ever part of the picture. */
 body.shot { cursor: none; }
-
