@@ -1,86 +1,99 @@
-// Deterministic dice for Arunika Upside.
+// Deterministic number craft for ARUNIKA UPSIDE.
 //
-// The islands, their groves and the twelve crystals must come out the same on every load, and
-// main.ts must write identical bytes on two runs, so nothing here touches Math.random or a clock.
-// Everything is integer arithmetic on a 32-bit state.
+// The isles, their trees, every ruin and every crystal are grown from these helpers. None of them
+// touch Math.random, Date or the browser, so one seed always produces one world. The staging of the
+// hand-in stills leans on the same guarantee: same seed, same particles, same frame.
 
-/**
- * mulberry32: a compact generator that turns a seed into a stream of floats in [0, 1).
- * @param {number} seed
- * @returns {() => number}
- */
+/** Mulberry32: a tiny 32-bit generator returning floats in [0, 1). */
 export function mulberry32(seed) {
-  let state = seed >>> 0;
-  return function roll() {
-    state = (state + 0x6d2b79f5) | 0;
-    let t = state;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+  let a = seed >>> 0;
+  return function rand() {
+    a = (a + 0x6d2b79f5) | 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), 1 | t);
+    t ^= t + Math.imul(t ^ (t >>> 7), 61 | t);
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
 }
 
-/** A repeatable value for one integer lattice point, in [0, 1). */
-export function hash2(x, y, seed) {
-  let h = Math.imul((x | 0) ^ 0x9e3779b9, 0x85ebca6b);
-  h ^= Math.imul((y | 0) + 0x165667b1, 0xc2b2ae35);
-  h ^= Math.imul((seed | 0) + 0x27d4eb2f, 0x27d4eb2f);
-  h ^= h >>> 15;
-  h = Math.imul(h, 0x2c1b3c6d);
-  h ^= h >>> 12;
-  h = Math.imul(h, 0x297a2d39);
-  h ^= h >>> 15;
-  return (h >>> 0) / 4294967296;
+/** Integer lattice hash, stable for any (x, z, seed) triple. */
+export function hash2(x, z, seed = 0) {
+  let h = Math.imul(x | 0, 0x85ebca6b) ^ Math.imul(z | 0, 0x27d4eb2d) ^ Math.imul(seed | 0, 0x9e3779b1);
+  h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35);
+  h = Math.imul(h ^ (h >>> 16), 0x165667b1);
+  return ((h ^ (h >>> 15)) >>> 0) / 4294967296;
 }
 
-const soften = (t) => t * t * (3 - 2 * t);
-const lerp = (a, b, t) => a + (b - a) * t;
-
-/** Smooth value noise over the plane, in [0, 1). */
-export function noise2(x, y, seed) {
-  const left = Math.floor(x);
-  const below = Math.floor(y);
-  const fx = soften(x - left);
-  const fy = soften(y - below);
-
-  const a = hash2(left, below, seed);
-  const b = hash2(left + 1, below, seed);
-  const c = hash2(left, below + 1, seed);
-  const d = hash2(left + 1, below + 1, seed);
-
-  return lerp(lerp(a, b, fx), lerp(c, d, fx), fy);
+/** Integer lattice hash over three coordinates. */
+export function hash3(x, y, z, seed = 0) {
+  let h = Math.imul(x | 0, 0x85ebca6b)
+    ^ Math.imul(y | 0, 0xc2b2ae35)
+    ^ Math.imul(z | 0, 0x27d4eb2d)
+    ^ Math.imul(seed | 0, 0x9e3779b1);
+  h = Math.imul(h ^ (h >>> 15), 0x165667b1);
+  h = Math.imul(h ^ (h >>> 13), 0x1b873593);
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
 }
 
-/** Stacked octaves of value noise, normalised back into [0, 1). */
-export function fbm2(x, y, seed, octaves = 4) {
-  let sum = 0;
-  let norm = 0;
-  let amplitude = 0.58;
-  let px = x;
-  let py = y;
+const fade = (t) => t * t * t * (t * (t * 6 - 15) + 10);
+const mix = (a, b, t) => a + (b - a) * t;
 
-  for (let octave = 0; octave < octaves; octave += 1) {
-    sum += noise2(px, py, (seed + octave * 7919) | 0) * amplitude;
-    norm += amplitude;
-    amplitude *= 0.5;
-    // Rotate and scale a little between octaves so the layers do not line up on a grid.
-    const nx = px * 1.97 - py * 0.31 + 11.3;
-    const ny = py * 1.97 + px * 0.31 - 7.9;
-    px = nx;
-    py = ny;
-  }
-
-  return sum / norm;
+/** Smooth 2D value noise in [0, 1]. */
+export function noise2(x, z, seed = 0) {
+  const xi = Math.floor(x);
+  const zi = Math.floor(z);
+  const fx = fade(x - xi);
+  const fz = fade(z - zi);
+  const a = hash2(xi, zi, seed);
+  const b = hash2(xi + 1, zi, seed);
+  const c = hash2(xi, zi + 1, seed);
+  const d = hash2(xi + 1, zi + 1, seed);
+  return mix(mix(a, b, fx), mix(c, d, fx), fz);
 }
 
-/** Pick a value from [value, weight] pairs using one roll of the given generator. */
-export function pickWeighted(rng, entries) {
+/** Four-octave fractal noise, normalised to [0, 1]. */
+export function fbm2(x, z, seed = 0, octaves = 4) {
   let total = 0;
-  for (const [, weight] of entries) total += weight;
-  let roll = rng() * total;
-  for (const [value, weight] of entries) {
-    roll -= weight;
-    if (roll <= 0) return value;
+  let weight = 0;
+  let energy = 1;
+  let px = x;
+  let pz = z;
+  for (let i = 0; i < octaves; i += 1) {
+    total += noise2(px, pz, seed + i * 1013) * energy;
+    weight += energy;
+    energy *= 0.5;
+    px *= 2.07;
+    pz *= 2.07;
   }
-  return entries.length > 0 ? entries[entries.length - 1][0] : undefined;
+  return total / weight;
+}
+
+/** Ridged noise: sharp crests for coastlines and stone seams. */
+export function ridge2(x, z, seed = 0, octaves = 3) {
+  let total = 0;
+  let weight = 0;
+  let energy = 1;
+  let px = x;
+  let pz = z;
+  for (let i = 0; i < octaves; i += 1) {
+    total += (1 - Math.abs(noise2(px, pz, seed + i * 733) * 2 - 1)) * energy;
+    weight += energy;
+    energy *= 0.5;
+    px *= 2.13;
+    pz *= 2.13;
+  }
+  return total / weight;
+}
+
+export function clamp(value, min, max) {
+  return value < min ? min : value > max ? max : value;
+}
+
+export function lerp(a, b, t) {
+  return a + (b - a) * t;
+}
+
+/** Frame-rate independent approach toward a target. */
+export function damp(current, target, rate, dt) {
+  return current + (target - current) * (1 - Math.exp(-rate * dt));
 }

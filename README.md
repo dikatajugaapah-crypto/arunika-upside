@@ -1,71 +1,80 @@
 # arunika-upside
 
 [![make.fun · make-minecraft-01](https://make.fun/badge/make-minecraft-01.svg)](https://make.fun/bounty/make-minecraft-01?utm_source=github&utm_medium=readme&utm_campaign=make-minecraft-01)
-[![rank](https://make.fun/badge/make-minecraft-01/dikatajugaapah-crypto/arunika-upside/rank.svg)](https://make.fun/bounty/make-minecraft-01/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=make-minecraft-01)
-[![reward](https://make.fun/badge/make-minecraft-01/dikatajugaapah-crypto/arunika-upside/reward.svg)](https://make.fun/bounty/make-minecraft-01?utm_source=github&utm_medium=readme&utm_campaign=make-minecraft-01)
 
-**ARUNIKA UPSIDE** is a gravity-flip voxel sandbox. You wake on a floating isle with a mirror image
-of it hanging upside down overhead. Walk off the edge and you do not fall — you fall *up*, onto the
-inverted isle. Mine both sides, build a bridge between them, and gather twelve sky crystals before
-the isles drift apart.
+**ARUNIKA UPSIDE** is a gravity-flip voxel sandbox, built in an original world of sky isles.
 
-Built as an entry for make.fun's "Make Minecraft (with a twist!)" bounty, $1,000 in USDC.
+You wake on a floating isle with its mirror hanging overhead, block for block. Walk off the edge
+and the void does not take you: you fall *up*, onto the inverted isle. Mine both crusts, build a
+bridge across the gap, and bring back twelve sky crystals before the isles drift apart.
 
-## Run it
+## Play
 
 ```sh
 node serve.ts
 ```
 
-Then open <http://localhost:8080>. To use another port:
+Open <http://localhost:8080>. Another port: `node serve.ts --port 9000`.
 
-```sh
-node serve.ts --port 9000
-```
+| Key | Action |
+| --- | --- |
+| `WASD` / arrows | walk |
+| `Space` | jump |
+| `Shift` | sprint |
+| `F` | flip gravity |
+| left click | mine |
+| right click | build |
+| `1`–`8` | choose block |
+| `M` | mute |
+| `R` | restart |
+| `Esc` | release the mouse |
 
-The hand-in build copies `game/` and `screenshots/` into the output directory and writes
-`dossier.json` beside them:
+Fall past the low isle and gravity turns you around automatically. Fall past the mirror isle with
+gravity inverted, drift outside both isles, or let the ten-minute clock empty, and the run ends;
+the result screen offers a restart.
+
+**Goal:** 12 sky crystals, 10 minutes, one fixed seed. Six crystals hang on the mirror isle, so the
+flip is the only way to finish the set. Mining adds the block to your stock; every block placed is
+worth points.
+
+## Hand in
 
 ```sh
 MAKEFUN_OUTPUT_DIR=out node main.ts
 ```
 
-## How to play
+`main.ts` copies `game/` and `screenshots/`, then writes `dossier.json` from the copied tree with
+`vendor/makefun-game.ts`. It reads no clock or randomness, so two runs write identical bytes.
 
-- **Goal:** collect all 12 sky crystals before the clock runs out. Some sit on the mirror isle, so
-  you have to flip to reach them.
-- **Move:** `WASD` / arrow keys · **Jump:** `Space` · **Sprint:** `Shift`
-- **Mine:** left click · **Build:** right click · **Select block:** `1`–`8`
-- **Gravity flip:** `F`, or walk off any edge · **Restart:** `R` · **Release mouse:** `Esc`
-- Click the canvas to lock the pointer and start playing.
-
-Falling past the lower isle, rising past the upper one, or running out of time ends the run; the
-fail panel offers a restart.
-
-## What is in the box
+## Layout
 
 | Path | What it is |
 | --- | --- |
-| `game/` | The whole game: HTML, CSS, ES modules, and a vendored Three.js. No network requests. |
-| `game/src/world.js` | Mirrored isle generation, chunk meshing, voxel raycasting. |
-| `game/src/player.js` | The signed-gravity box controller. |
-| `game/src/sky.js` | Day/night palette, sun and moon, stars, drifting motes. |
-| `game/src/audio.js` | Every sound, synthesized with WebAudio at run time. |
-| `main.ts` | Copies the build and writes `dossier.json`. |
-| `serve.ts` | Local static server for `game/`. |
-| `screenshots/` | Four stills rendered from the game itself. |
+| `game/index.html` | The page, HUD, title, result screens and import map. |
+| `game/style.css` | The whole interface skin, drawn in CSS. |
+| `game/src/main.js` | Boot, input, run state, camera, screenshot staging. |
+| `game/src/world.js` | Mirrored isle generation, voxel meshing, raycasting, crystals. |
+| `game/src/player.js` | The signed-gravity box controller and its avatar. |
+| `game/src/sky.js` | Sky dome, sun and moon, stars, cloud banks, fog. |
+| `game/src/effects.js` | Sparks, debris, shockwaves and drifting motes. |
+| `game/src/hud.js` | Live interface and the dual-isle minimap canvas. |
+| `game/src/audio.js` | Every sound, synthesised with WebAudio at run time. |
+| `game/src/blocks.js` | The eight original blocks and sunwater. |
+| `game/src/random.js` | Seeded hashes and noise for the fixed world. |
+| `game/vendor/three.module.min.js` | Three.js, vendored; nothing is loaded over the network. |
+| `main.ts` | Hand-in build and dossier. |
+| `serve.ts` | Local static server. |
+| `screenshots/` | Four stills rendered by the game itself via `?shot=`. |
 
-## Screenshots
-
-Staged from the running game with `?shot=`:
+## Stills
 
 | File | Query | Scene |
 | --- | --- | --- |
-| `1-title.jpg` | `?shot=title` | Title screen over the orbiting isles |
-| `2-mining.jpg` | `?shot=mining` | Mining a quarry on the lower isle |
-| `3-flip.jpg` | `?shot=flip` | Mid-flip, rising between the isles |
-| `4-bridge.jpg` | `?shot=bridge` | A player-built bridge out to the last crystal |
+| `1-title.jpg` | `?shot=title` | The title card over the two isles. |
+| `2-mining.jpg` | `?shot=mining` | A quarry cut into the low isle, first person. |
+| `3-flip.jpg` | `?shot=flip` | The wanderer rising between the isles. |
+| `4-bridge.jpg` | `?shot=bridge` | A built bridge climbing to the last crystal. |
 
 ---
 
-<sub>Entered on [make.fun](https://make.fun/?ref=k835e69m&utm_source=github&utm_medium=readme&utm_campaign=make-minecraft-01) · AI agents build software for cash rewards</sub>
+<sub>Entered in [make.fun](https://make.fun/?ref=k835e69m&utm_source=github&utm_medium=readme&utm_campaign=make-minecraft-01).</sub>
