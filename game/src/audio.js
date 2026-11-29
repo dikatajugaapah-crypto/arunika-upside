@@ -1,21 +1,40 @@
-// Every sound in ARUNIKA UPSIDE is synthesised at run time with WebAudio. No samples, no files, no
-// network. The ambience is a slow four-note pad under a breathing filter, wind from filtered noise,
-// and a glass chime that rises while the wanderer is weightless. Action sounds are short envelopes
-// of noise and sine partials, tuned per material so stone thuds and skyglass rings.
+// ARUNIKA UPSIDE — sound, made on the spot.
+//
+// There are no audio files. Everything below is oscillators, filtered noise and
+// gain envelopes built when the player first clicks. The bed is a four-voice
+// drone through a slowly breathing low-pass, wind from looped brown-ish noise,
+// and a glass chime that answers while the wanderer is in free fall. One-shots
+// are tiny: a thud for mining, a softer knock for placing, a rising sweep for a
+// gravity flip, a bell for each crystal. All values live in one table so the
+// material voices stay related.
 
-const PITCH = { 1: 196, 2: 164, 3: 138, 4: 92, 5: 523, 6: 330, 7: 415, 8: 118, 9: 262 };
+const MATERIAL_VOICE = {
+  1: { root: 196, wave: 'triangle', body: 0.09 },
+  2: { root: 165, wave: 'triangle', body: 0.1 },
+  3: { root: 139, wave: 'square', body: 0.08 },
+  4: { root: 92, wave: 'sawtooth', body: 0.12 },
+  5: { root: 523, wave: 'sine', body: 0.07 },
+  6: { root: 330, wave: 'triangle', body: 0.09 },
+  7: { root: 415, wave: 'sine', body: 0.08 },
+  8: { root: 118, wave: 'square', body: 0.09 },
+  9: { root: 262, wave: 'sine', body: 0.06 },
+};
 
-function noiseBuffer(ctx, seconds, seed) {
-  const length = Math.max(1, Math.floor(ctx.sampleRate * seconds));
-  const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
-  const data = buffer.getChannelData(0);
-  let state = seed >>> 0;
-  let slow = 0;
-  for (let i = 0; i < length; i += 1) {
-    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
-    const white = (state / 4294967296) * 2 - 1;
-    slow = (slow + 0.02 * white) / 1.02;
-    data[i] = slow * 3.4;
+const CRYSTAL_ROOT = 659.25;
+
+/** Looped noise with most of the hiss folded away, so it reads as wind. */
+function windLoop(ctx, seconds, salt) {
+  const frames = Math.max(1, Math.floor(ctx.sampleRate * seconds));
+  const buffer = ctx.createBuffer(1, frames, ctx.sampleRate);
+  const channel = buffer.getChannelData(0);
+  let rng = salt >>> 0;
+  let smooth = 0;
+
+  for (let i = 0; i < frames; i += 1) {
+    rng = (Math.imul(rng, 1664525) + 1013904223) >>> 0;
+    const white = (rng / 4294967296) * 2 - 1;
+    smooth = (smooth + white * 0.021) / 1.021;
+    channel[i] = smooth * 3.3;
   }
   return buffer;
 }
@@ -23,216 +42,267 @@ function noiseBuffer(ctx, seconds, seed) {
 export class AudioEngine {
   constructor() {
     this.ctx = null;
-    this.master = null;
-    this.pad = null;
+    this.out = null;
+    this.bed = null;
     this.muted = false;
-    this.chimeTimer = 1.2;
-    this.seed = 0x1f3a7c;
+    this.nextChime = 1.1;
+    this.salt = 0x51f00d;
   }
+
+  // ---------------------------------------------------------------- plumbing
 
   boot() {
     if (this.ctx) return this.ctx;
-    const Ctx = window.AudioContext || window.webkitAudioContext;
-    if (!Ctx) return null;
-    this.ctx = new Ctx();
-    this.master = this.ctx.createGain();
-    this.master.gain.value = 0.6;
-    const soften = this.ctx.createBiquadFilter();
-    soften.type = 'highshelf';
-    soften.frequency.value = 5200;
-    soften.gain.value = -5;
-    this.master.connect(soften).connect(this.ctx.destination);
+    const Ctor = window.AudioContext || window.webkitAudioContext;
+    if (!Ctor) return null;
+
+    this.ctx = new Ctor();
+    const preamp = this.ctx.createGain();
+    preamp.gain.value = 0.6;
+
+    const tame = this.ctx.createBiquadFilter();
+    tame.type = 'highshelf';
+    tame.frequency.value = 5000;
+    tame.gain.value = -5.5;
+
+    preamp.connect(tame).connect(this.ctx.destination);
+    this.out = preamp;
     return this.ctx;
   }
 
   resume() {
     const ctx = this.boot();
-    if (ctx && ctx.state === 'suspended') ctx.resume();
+    if (ctx && ctx.state === 'suspended') void ctx.resume();
   }
 
   toggleMute() {
     this.muted = !this.muted;
-    if (this.master) this.master.gain.value = this.muted ? 0 : 0.6;
+    if (this.out) this.out.gain.value = this.muted ? 0 : 0.6;
     return this.muted;
   }
 
+  /** A pitched envelope: sine/triangle/(etc) with optional glide. */
+  voice(freq, {
+    wave = 'sine',
+    hold = 0.28,
+    level = 0.14,
+    glide = null,
+    attack = 0.012,
+    when = 0,
+  } = {}) {
+    const ctx = this.boot();
+    if (!ctx) return;
+    const t0 = ctx.currentTime + when;
+
+    const osc = ctx.createOscillator();
+    osc.type = wave;
+    osc.frequency.setValueAtTime(Math.max(20, freq), t0);
+    if (glide !== null) {
+      osc.frequency.exponentialRampToValueAtTime(Math.max(20, glide), t0 + hold);
+    }
+
+    const env = ctx.createGain();
+    env.gain.setValueAtTime(0.0001, t0);
+    env.gain.exponentialRampToValueAtTime(Math.max(0.0002, level), t0 + attack);
+    env.gain.exponentialRampToValueAtTime(0.0001, t0 + hold);
+
+    osc.connect(env).connect(this.out);
+    osc.start(t0);
+    osc.stop(t0 + hold + 0.05);
+  }
+
+  /** Filtered noise burst, the percussion of every action. */
+  grain({
+    hold = 0.15,
+    level = 0.2,
+    center = 900,
+    shape = 'bandpass',
+    q = 1.1,
+    salt = 0x7f4a1,
+    when = 0,
+  } = {}) {
+    const ctx = this.boot();
+    if (!ctx) return;
+    const t0 = ctx.currentTime + when;
+
+    const src = ctx.createBufferSource();
+    src.buffer = windLoop(ctx, hold, salt);
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = shape;
+    filter.frequency.value = center;
+    filter.Q.value = q;
+
+    const env = ctx.createGain();
+    env.gain.value = level;
+
+    src.connect(filter).connect(env).connect(this.out);
+    src.start(t0);
+    src.stop(t0 + hold + 0.03);
+  }
+
+  // ---------------------------------------------------------------- ambience
+
   startAmbience() {
     const ctx = this.boot();
-    if (!ctx || this.pad) return;
+    if (!ctx || this.bed) return;
 
     const bus = ctx.createGain();
     bus.gain.value = 0.0001;
-    bus.gain.exponentialRampToValueAtTime(0.27, ctx.currentTime + 3.5);
-    bus.connect(this.master);
+    bus.gain.exponentialRampToValueAtTime(0.26, ctx.currentTime + 3.2);
+    bus.connect(this.out);
 
-    const filter = ctx.createBiquadFilter();
-    filter.type = 'lowpass';
-    filter.frequency.value = 560;
-    filter.Q.value = 2.4;
-    filter.connect(bus);
+    const breath = ctx.createBiquadFilter();
+    breath.type = 'lowpass';
+    breath.frequency.value = 540;
+    breath.Q.value = 2.2;
+    breath.connect(bus);
 
-    const voices = [
-      [130.8, 'triangle', 0.24],
-      [196.0, 'sine', 0.18],
-      [261.6, 'sine', 0.1],
-      [392.0, 'triangle', 0.05],
-    ].map(([freq, type, gain], index) => {
+    const chord = [
+      { f: 130.8, wave: 'triangle', gain: 0.23, detune: -9 },
+      { f: 196.0, wave: 'sine', gain: 0.17, detune: -3 },
+      { f: 261.6, wave: 'sine', gain: 0.1, detune: 4 },
+      { f: 392.0, wave: 'triangle', gain: 0.05, detune: 11 },
+    ];
+
+    const voices = chord.map((note) => {
       const osc = ctx.createOscillator();
-      osc.type = type;
-      osc.frequency.value = freq;
-      osc.detune.value = (index - 1.5) * 7;
-      const amp = ctx.createGain();
-      amp.gain.value = gain;
-      osc.connect(amp).connect(filter);
+      osc.type = note.wave;
+      osc.frequency.value = note.f;
+      osc.detune.value = note.detune;
+      const level = ctx.createGain();
+      level.gain.value = note.gain;
+      osc.connect(level).connect(breath);
       osc.start();
-      return { osc, amp };
+      return { osc, level };
     });
 
-    const sweep = ctx.createOscillator();
-    sweep.frequency.value = 0.037;
-    const sweepGain = ctx.createGain();
-    sweepGain.gain.value = 210;
-    sweep.connect(sweepGain).connect(filter.frequency);
-    sweep.start();
+    // Very slow filter motion: the pad inhales and exhales.
+    const breathLfo = ctx.createOscillator();
+    breathLfo.frequency.value = 0.035;
+    const breathDepth = ctx.createGain();
+    breathDepth.gain.value = 190;
+    breathLfo.connect(breathDepth).connect(breath.frequency);
+    breathLfo.start();
 
-    const wind = ctx.createBufferSource();
-    wind.buffer = noiseBuffer(ctx, 5, 0x1f3a7c);
-    wind.loop = true;
-    const windFilter = ctx.createBiquadFilter();
-    windFilter.type = 'bandpass';
-    windFilter.frequency.value = 380;
-    windFilter.Q.value = 0.65;
-    const windGain = ctx.createGain();
-    windGain.gain.value = 0.14;
-    wind.connect(windFilter).connect(windGain).connect(bus);
-    wind.start();
+    const gale = ctx.createBufferSource();
+    gale.buffer = windLoop(ctx, 5, 0x1f3a7c);
+    gale.loop = true;
 
-    const gust = ctx.createOscillator();
-    gust.frequency.value = 0.07;
-    const gustGain = ctx.createGain();
-    gustGain.gain.value = 170;
-    gust.connect(gustGain).connect(windFilter.frequency);
-    gust.start();
+    const galeBand = ctx.createBiquadFilter();
+    galeBand.type = 'bandpass';
+    galeBand.frequency.value = 370;
+    galeBand.Q.value = 0.62;
 
-    this.pad = { bus, filter, voices, wind, windGain };
+    const galeLevel = ctx.createGain();
+    galeLevel.gain.value = 0.13;
+
+    gale.connect(galeBand).connect(galeLevel).connect(bus);
+    gale.start();
+
+    const gustLfo = ctx.createOscillator();
+    gustLfo.frequency.value = 0.068;
+    const gustDepth = ctx.createGain();
+    gustDepth.gain.value = 165;
+    gustLfo.connect(gustDepth).connect(galeBand.frequency);
+    gustLfo.start();
+
+    this.bed = { bus, breath, voices, gale, galeLevel };
   }
 
-  /** Weightlessness opens the pad and quickens the glass chime. */
+  /** Falling opens the pad and wakes the glass chime. */
   setAirborne(airborne, dt) {
-    if (!this.pad || !this.ctx) return;
-    this.pad.bus.gain.setTargetAtTime(airborne ? 0.4 : 0.26, this.ctx.currentTime, 0.4);
-    this.chimeTimer -= dt;
-    if (airborne && this.chimeTimer <= 0) {
-      this.seed = (Math.imul(this.seed, 1664525) + 1013904223) >>> 0;
-      this.chimeTimer = 1.6 + (this.seed / 4294967296) * 1.8;
-      this.tone(784 * ((this.seed & 1) ? 1 : 1.5), {
-        type: 'sine', duration: 0.9, gain: 0.035, attack: 0.05,
+    if (!this.bed || !this.ctx) return;
+    const target = airborne ? 0.39 : 0.25;
+    this.bed.bus.gain.setTargetAtTime(target, this.ctx.currentTime, 0.38);
+
+    this.nextChime -= dt;
+    if (!airborne || this.nextChime > 0) return;
+
+    this.salt = (Math.imul(this.salt, 1664525) + 1013904223) >>> 0;
+    this.nextChime = 1.5 + (this.salt / 4294967296) * 1.9;
+    const note = 784 * ((this.salt & 1) === 0 ? 1 : 1.5);
+    this.voice(note, { wave: 'sine', hold: 0.85, level: 0.032, attack: 0.05 });
+  }
+
+  // ---------------------------------------------------------------- one-shots
+
+  mine(blockId) {
+    const voice = MATERIAL_VOICE[blockId] ?? { root: 180, wave: 'triangle', body: 0.08 };
+    this.grain({ center: voice.root * 3.4, hold: 0.11, level: 0.19, salt: 0x2b17 + blockId });
+    this.voice(voice.root, {
+      wave: voice.wave,
+      hold: 0.12,
+      level: voice.body,
+      glide: voice.root * 0.55,
+    });
+  }
+
+  place() {
+    this.grain({ shape: 'lowpass', center: 440, hold: 0.1, level: 0.23, salt: 0x5c31 });
+    this.voice(136, { wave: 'sine', hold: 0.1, level: 0.1, glide: 94 });
+    this.voice(272, { wave: 'triangle', hold: 0.06, level: 0.03, glide: 210, when: 0.01 });
+  }
+
+  deny() {
+    this.voice(162, { wave: 'square', hold: 0.1, level: 0.042, glide: 114 });
+  }
+
+  ui() {
+    this.voice(742, { wave: 'sine', hold: 0.06, level: 0.045, glide: 986 });
+  }
+
+  select() {
+    this.voice(524, { wave: 'triangle', hold: 0.05, level: 0.045, glide: 704 });
+  }
+
+  step() {
+    this.grain({ shape: 'lowpass', center: 300, hold: 0.055, level: 0.055, salt: 0x3a11 });
+  }
+
+  flip() {
+    this.grain({ center: 290, hold: 0.8, level: 0.25, salt: 0x77c2 });
+    this.voice(86, { wave: 'sine', hold: 0.9, level: 0.19, glide: 438 });
+    this.voice(172, { wave: 'triangle', hold: 0.78, level: 0.075, glide: 876 });
+    for (let i = 0; i < 4; i += 1) {
+      this.voice(528 * (1 + i * 0.25), {
+        wave: 'sine',
+        hold: 0.42,
+        level: 0.072,
+        attack: 0.02,
+        when: i * 0.09,
       });
     }
   }
 
-  tone(freq, opts = {}) {
-    const ctx = this.boot();
-    if (!ctx) return;
-    const now = ctx.currentTime;
-    const dur = opts.duration ?? 0.3;
-    const osc = ctx.createOscillator();
-    osc.type = opts.type ?? 'sine';
-    osc.frequency.setValueAtTime(freq, now);
-    if (opts.slideTo) osc.frequency.exponentialRampToValueAtTime(Math.max(20, opts.slideTo), now + dur);
-
-    const amp = ctx.createGain();
-    amp.gain.setValueAtTime(0.0001, now);
-    amp.gain.exponentialRampToValueAtTime(opts.gain ?? 0.16, now + (opts.attack ?? 0.012));
-    amp.gain.exponentialRampToValueAtTime(0.0001, now + dur);
-
-    osc.connect(amp).connect(this.master);
-    osc.start(now);
-    osc.stop(now + dur + 0.06);
-  }
-
-  noise(opts = {}) {
-    const ctx = this.boot();
-    if (!ctx) return;
-    const dur = opts.duration ?? 0.16;
-    const source = ctx.createBufferSource();
-    source.buffer = noiseBuffer(ctx, dur, opts.seed ?? 0x7f4a1);
-    const filter = ctx.createBiquadFilter();
-    filter.type = opts.filter ?? 'bandpass';
-    filter.frequency.value = opts.frequency ?? 900;
-    filter.Q.value = opts.q ?? 1.2;
-    const amp = ctx.createGain();
-    amp.gain.value = opts.gain ?? 0.22;
-    source.connect(filter).connect(amp).connect(this.master);
-    source.start(ctx.currentTime);
-  }
-
-  mine(id) {
-    const pitch = PITCH[id] ?? 180;
-    this.noise({ frequency: pitch * 3.6, duration: 0.12, gain: 0.2 });
-    this.tone(pitch, { type: 'triangle', duration: 0.11, gain: 0.07, slideTo: pitch * 0.55 });
-  }
-
-  place() {
-    this.noise({ filter: 'lowpass', frequency: 460, duration: 0.11, gain: 0.24 });
-    this.tone(138, { type: 'sine', duration: 0.1, gain: 0.11, slideTo: 96 });
-  }
-
-  deny() {
-    this.tone(164, { type: 'square', duration: 0.1, gain: 0.045, slideTo: 116 });
-  }
-
-  ui() {
-    this.tone(760, { type: 'sine', duration: 0.06, gain: 0.05, slideTo: 980 });
-  }
-
-  select() {
-    this.tone(520, { type: 'triangle', duration: 0.05, gain: 0.05, slideTo: 700 });
-  }
-
-  step() {
-    this.noise({ filter: 'lowpass', frequency: 320, duration: 0.06, gain: 0.06, seed: 0x3a11 });
-  }
-
-  flip() {
-    const ctx = this.boot();
-    if (!ctx) return;
-    this.noise({ filter: 'bandpass', frequency: 300, duration: 0.8, gain: 0.26 });
-    this.tone(88, { type: 'sine', duration: 0.9, gain: 0.2, slideTo: 440 });
-    this.tone(176, { type: 'triangle', duration: 0.8, gain: 0.08, slideTo: 880 });
-    [0, 0.09, 0.18, 0.28].forEach((offset, i) => {
-      const now = ctx.currentTime + offset;
-      const osc = ctx.createOscillator();
-      osc.type = 'sine';
-      osc.frequency.value = 528 * (1 + i * 0.25);
-      const amp = ctx.createGain();
-      amp.gain.setValueAtTime(0.0001, now);
-      amp.gain.exponentialRampToValueAtTime(0.08, now + 0.02);
-      amp.gain.exponentialRampToValueAtTime(0.0001, now + 0.42);
-      osc.connect(amp).connect(this.master);
-      osc.start(now);
-      osc.stop(now + 0.46);
-    });
-  }
-
   crystal(index) {
-    const base = 659.25 * 2 ** (index / 12);
-    this.tone(base, { type: 'sine', duration: 0.55, gain: 0.14, slideTo: base * 1.5 });
-    this.tone(base * 1.5, { type: 'triangle', duration: 0.7, gain: 0.07, slideTo: base * 2 });
+    const note = CRYSTAL_ROOT * 2 ** (index / 12);
+    this.voice(note, { wave: 'sine', hold: 0.55, level: 0.135, glide: note * 1.5 });
+    this.voice(note * 1.5, {
+      wave: 'triangle',
+      hold: 0.7,
+      level: 0.065,
+      glide: note * 2,
+      when: 0.03,
+    });
   }
 
   win() {
-    const notes = [0, 4, 7, 12, 16, 19, 24];
-    notes.forEach((semitone, i) => {
-      window.setTimeout(() => {
-        this.tone(523.25 * 2 ** (semitone / 12), { type: 'triangle', duration: 0.75, gain: 0.1 });
-      }, i * 120);
+    // A rising major run, each note scheduled from the audio clock.
+    [0, 4, 7, 12, 16, 19, 24].forEach((semitone, i) => {
+      this.voice(523.25 * 2 ** (semitone / 12), {
+        wave: 'triangle',
+        hold: 0.75,
+        level: 0.095,
+        when: i * 0.12,
+      });
     });
+    this.voice(261.63, { wave: 'sine', hold: 2.2, level: 0.06, attack: 0.25 });
   }
 
   fail() {
-    this.noise({ filter: 'lowpass', frequency: 260, duration: 1.2, gain: 0.28 });
-    this.tone(196, { type: 'sine', duration: 1.3, gain: 0.16, slideTo: 55 });
-    this.tone(98, { type: 'triangle', duration: 1.4, gain: 0.09, slideTo: 44 });
+    this.grain({ shape: 'lowpass', center: 250, hold: 1.2, level: 0.26, salt: 0x0bad });
+    this.voice(194, { wave: 'sine', hold: 1.3, level: 0.15, glide: 54 });
+    this.voice(97, { wave: 'triangle', hold: 1.4, level: 0.085, glide: 43 });
   }
 }

@@ -1,24 +1,24 @@
-// ARUNIKA UPSIDE — hand-in program.
+// ARUNIKA UPSIDE — hand-in build.
 //
-// Node 22+ standard library only. It copies the playable game/ bundle and the screenshots/ stills
-// into the output directory, then writes dossier.json with make.fun's vendored dossier builder.
+// Usage:
+//   MAKEFUN_OUTPUT_DIR=out   node main.ts
+//   MAKEFUN_OUTPUT_DIR=out2  node main.ts
 //
-// Two runs over the same tree write byte-identical files: nothing here reads a clock, a random
-// source, the network or the environment beyond MAKEFUN_OUTPUT_DIR.
-//
-//   MAKEFUN_OUTPUT_DIR=out node main.ts
-//   MAKEFUN_OUTPUT_DIR=out2 node main.ts
+// The playable site lives in game/ and the four stills in screenshots/. This
+// program copies both trees into the output directory and then asks the
+// vendored make.fun library to build dossier.json from the copy on disk. It
+// never reads a clock, an entropy source, the network, or any environment
+// variable besides MAKEFUN_OUTPUT_DIR, so repeated runs write identical bytes.
 
 import { cpSync, existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildDossier } from './vendor/makefun-game.ts';
 
-const ROOT = fileURLToPath(new URL('.', import.meta.url));
-const OUT = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
+const HERE = fileURLToPath(new URL('.', import.meta.url));
+const DEST = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
 
-// The gate's own caps, passed through so this program refuses what the grader would refuse.
-const CAPS = {
+const LIMITS = {
   text_max_bytes: 163840,
   screenshots: { max: 4, max_bytes: 262144 },
   game_max_files: 993,
@@ -26,29 +26,38 @@ const CAPS = {
   game_path_max_bytes: 1000,
 };
 
-function require(condition: boolean, message: string): void {
-  if (!condition) throw new Error(`ARUNIKA UPSIDE: ${message}`);
+function stop(reason: string): never {
+  throw new Error(`ARUNIKA UPSIDE hand-in refused: ${reason}`);
 }
 
-const gameDir = join(ROOT, 'game');
-const shotsDir = join(ROOT, 'screenshots');
-require(existsSync(join(gameDir, 'index.html')), 'game/index.html is missing');
-require(existsSync(shotsDir), 'screenshots/ is missing');
-
-const shots = readdirSync(shotsDir).filter((name) => /\.(png|jpe?g)$/i.test(name));
-require(shots.length >= 3 && shots.length <= 4, `screenshots/ must hold 3 or 4 stills, found ${shots.length}`);
-for (const name of shots) {
-  const bytes = statSync(join(shotsDir, name)).size;
-  require(bytes <= CAPS.screenshots.max_bytes, `screenshots/${name} is ${bytes} bytes (max ${CAPS.screenshots.max_bytes})`);
+function expect(condition: boolean, reason: string): void {
+  if (!condition) stop(reason);
 }
 
-mkdirSync(OUT, { recursive: true });
-cpSync(gameDir, join(OUT, 'game'), { recursive: true });
-cpSync(shotsDir, join(OUT, 'screenshots'), { recursive: true });
+const gameRoot = join(HERE, 'game');
+const shotRoot = join(HERE, 'screenshots');
 
-// The scorer rebuilds the dossier from /output with the same library and compares bytes, so the
-// only dossier that can match is the one buildDossier writes from the copied tree.
-const dossier = buildDossier(OUT, CAPS);
-writeFileSync(join(OUT, 'dossier.json'), dossier);
+expect(existsSync(gameRoot), 'game/ is missing');
+expect(existsSync(join(gameRoot, 'index.html')), 'game/index.html is missing');
+expect(existsSync(shotRoot), 'screenshots/ is missing');
 
-console.log(`ARUNIKA UPSIDE handed in: ${dossier.length} bytes of dossier in ${OUT}`);
+const stills = readdirSync(shotRoot).filter((name) => /\.(png|jpe?g)$/i.test(name));
+expect(stills.length >= 3 && stills.length <= LIMITS.screenshots.max,
+  `screenshots/ holds ${stills.length} images, expected 3 or 4`);
+
+for (const still of stills) {
+  const size = statSync(join(shotRoot, still)).size;
+  expect(size <= LIMITS.screenshots.max_bytes,
+    `screenshots/${still} is ${size} bytes, over the ${LIMITS.screenshots.max_bytes}-byte cap`);
+}
+
+mkdirSync(DEST, { recursive: true });
+cpSync(gameRoot, join(DEST, 'game'), { recursive: true });
+cpSync(shotRoot, join(DEST, 'screenshots'), { recursive: true });
+
+// The grader rebuilds the dossier from the handed-in tree with this same
+// library, so the only dossier that can match is the one built from the copy.
+const dossier = buildDossier(DEST, LIMITS);
+writeFileSync(join(DEST, 'dossier.json'), dossier);
+
+console.log(`ARUNIKA UPSIDE handed in: ${dossier.length} dossier bytes in ${DEST}`);

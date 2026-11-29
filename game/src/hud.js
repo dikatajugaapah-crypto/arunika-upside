@@ -1,398 +1,488 @@
-// The interface: crystal count, drift clock, gravity state, compass, both-isle scan, hotbar, score.
+// ARUNIKA UPSIDE — live instruments.
 //
-// Everything is DOM except the minimap, a small canvas. The two isle footprints are baked once into
-// offscreen canvases when the world is built, then blitted each update with live crystals,
-// structures and the wanderer drawn on top.
+// The HTML owns the layout; this module owns the numbers inside it and the
+// small canvas scan in the corner. The scan has two circular windows, one for
+// each island: their terrain is baked once into offscreen tiles, then every
+// frame the module blits those tiles, sprinkles the remaining crystals, marks
+// the landmarks and finally drops the wanderer in with a heading arrow.
 
 import { BLOCKS, HOTBAR } from './blocks.js';
 
-const MAP_HALF = 30;
-const DISC = 40;
-const MAP_W = 204;
-const MAP_H = 138;
+const CRYSTAL_TOTAL = 12;
+const SCAN_HALF = 30;        // world units from centre to scan rim
+const SCAN_R = 40;           // canvas pixels of a scan disc
+const CANVAS_W = 204;
+const CANVAS_H = 138;
+const TILE = 140;
 
-const el = (id) => {
-  const node = document.getElementById(id);
-  if (!node) throw new Error(`missing HUD element #${id}`);
-  return node;
+const $ = (id) => {
+  const found = document.getElementById(id);
+  if (!found) throw new Error(`HUD markup is missing #${id}`);
+  return found;
 };
 
-const hex = (value) => `#${value.toString(16).padStart(6, '0')}`;
+const cssHex = (n) => `#${(n >>> 0).toString(16).padStart(6, '0')}`;
 
-function rounded(ctx, x, y, w, h, r) {
+const pad2 = (n) => String(n).padStart(2, '0');
+
+/** mm:ss from a second count. */
+function clockText(seconds) {
+  const safe = Math.max(0, Math.ceil(seconds));
+  return `${Math.floor(safe / 60)}:${pad2(safe % 60)}`;
+}
+
+/** Rounded-rectangle path; the scan frame and toast face both want one. */
+function roundRect(ctx, x, y, w, h, r) {
+  const radius = Math.min(r, w / 2, h / 2);
   ctx.beginPath();
-  ctx.moveTo(x + r, y);
-  ctx.arcTo(x + w, y, x + w, y + h, r);
-  ctx.arcTo(x + w, y + h, x, y + h, r);
-  ctx.arcTo(x, y + h, x, y, r);
-  ctx.arcTo(x, y, x + w, y, r);
+  ctx.moveTo(x + radius, y);
+  ctx.lineTo(x + w - radius, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + radius);
+  ctx.lineTo(x + w, y + h - radius);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - radius, y + h);
+  ctx.lineTo(x + radius, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - radius);
+  ctx.lineTo(x, y + radius);
+  ctx.quadraticCurveTo(x, y, x + radius, y);
   ctx.closePath();
+}
+
+/** The four compass faces and the day clock share this vocabulary. */
+function daySegment(phase) {
+  if (phase < 0.1 || phase >= 0.9) return 'NIGHT';
+  if (phase < 0.2) return 'DAWN';
+  if (phase < 0.46) return 'MORNING';
+  if (phase < 0.62) return 'DAY';
+  if (phase < 0.78) return 'DUSK';
+  return 'TWILIGHT';
 }
 
 export class HUD {
   constructor() {
-    this.el = {
-      hud: el('hud'),
-      title: el('title'),
-      fail: el('fail'),
-      win: el('win'),
-      loading: el('loading'),
-      crystals: el('crystal-count'),
-      pips: el('crystal-pips'),
-      timer: el('timer'),
-      timerBar: el('timer-bar'),
-      dayphase: el('day-phase'),
-      gravity: el('gravity-label'),
-      gravityArrow: el('gravity-arrow'),
-      gravityRow: el('gravity-row'),
-      gauge: el('gravity-gauge'),
-      island: el('island-name'),
-      compass: el('compass-needle'),
-      compassDistance: el('compass-dist'),
-      compassName: el('compass-name'),
-      hotbar: el('hotbar'),
-      blockName: el('block-name'),
-      blockBlurb: el('block-blurb'),
-      score: el('score'),
-      built: el('built'),
-      flips: el('flips'),
-      toast: el('toast'),
-      banner: el('flip-banner'),
-      flash: el('flash'),
-      crosshair: el('crosshair'),
-      minimap: el('minimap'),
-      mapLow: el('map-low-count'),
-      mapHigh: el('map-high-count'),
-      mapPlayer: el('map-player'),
-      failKicker: el('fail-kicker'),
-      failTitle: el('fail-title'),
-      failReason: el('fail-reason'),
-      failCrystals: el('fail-crystals'),
-      failBuilt: el('fail-built'),
-      failTime: el('fail-time'),
-      failScore: el('fail-score'),
-      winTime: el('win-time'),
-      winBuilt: el('win-built'),
-      winFlips: el('win-flips'),
-      winScore: el('win-score'),
+    this.ui = {
+      // frames
+      hud: $('hud'),
+      title: $('title'),
+      lose: $('fail'),
+      win: $('win'),
+      loading: $('loading'),
+      // hotbar rail
+      hotbar: $('hotbar'),
+      // top row
+      crystals: $('crystal-count'),
+      pips: $('crystal-pips'),
+      timer: $('timer'),
+      timerBar: $('timer-bar'),
+      dayPhase: $('day-phase'),
+      gravity: $('gravity-label'),
+      gravityArrow: $('gravity-arrow'),
+      gravityRow: $('gravity-row'),
+      gauge: $('gravity-gauge'),
+      island: $('island-name'),
+      needle: $('compass-needle'),
+      distance: $('compass-dist'),
+      shardName: $('compass-name'),
+      // scan
+      scan: $('minimap'),
+      mapLow: $('map-low-count'),
+      mapHigh: $('map-high-count'),
+      mapPlayer: $('map-player'),
+      // score strip
+      score: $('score'),
+      built: $('built'),
+      flips: $('flips'),
+      // transient
+      toast: $('toast'),
+      banner: $('flip-banner'),
+      flare: $('flash'),
+      crosshair: $('crosshair'),
+      // end cards
+      loseKicker: $('fail-kicker'),
+      loseTitle: $('fail-title'),
+      loseReason: $('fail-reason'),
+      loseCrystals: $('fail-crystals'),
+      loseBuilt: $('fail-built'),
+      loseTime: $('fail-time'),
+      loseScore: $('fail-score'),
+      winTime: $('win-time'),
+      winBuilt: $('win-built'),
+      winFlips: $('win-flips'),
+      winScore: $('win-score'),
     };
 
-    this.slots = [];
-    this.buildSlots();
-    this.buildPips();
+    this.hotbar = [];
+    this.pipNodes = [];
+    this.toastClock = 0;
+    this.bannerClock = 0;
+    this.scanClock = 0;
+    this.tunnelTint = [];
 
-    this.mapCtx = this.el.minimap.getContext('2d');
-    this.mapCtx.setTransform(2, 0, 0, 2, 0, 0);
-    this.mapLow = null;
-    this.mapHigh = null;
-    this.pulse = 0;
-    this.toastTime = 0;
-    this.bannerTime = 0;
+    this.makeHotbar();
+    this.makePips();
+
+    this.scan = this.ui.scan.getContext('2d');
+    this.scan.setTransform(2, 0, 0, 2, 0, 0);
+    this.tiles = { low: null, high: null };
   }
 
-  buildSlots() {
-    this.el.hotbar.innerHTML = '';
-    HOTBAR.forEach((id, index) => {
-      const def = BLOCKS[id];
+  // -------------------------------------------------------------- construction
+
+  makeHotbar() {
+    const rail = this.ui.hotbar;
+    rail.textContent = '';
+    this.hotbar = HOTBAR.map((blockId, slotIndex) => {
+      const def = BLOCKS[blockId];
       const slot = document.createElement('button');
       slot.type = 'button';
       slot.className = 'slot';
-      slot.dataset.index = String(index);
-      slot.innerHTML = `
-        <span class="slot-key">${index + 1}</span>
-        <span class="slot-swatch" style="--top:${hex(def.top)};--side:${hex(def.side)};--edge:${hex(def.accent)}"></span>
-        <span class="slot-count">0</span>
-      `;
-      this.el.hotbar.appendChild(slot);
-      this.slots.push({ node: slot, count: slot.querySelector('.slot-count') });
+      slot.title = `${def.name} — key ${slotIndex + 1}`;
+      slot.dataset.slot = String(slotIndex);
+
+      const key = document.createElement('span');
+      key.className = 'slot-key';
+      key.textContent = String(slotIndex + 1);
+
+      const swatch = document.createElement('span');
+      swatch.className = 'slot-swatch';
+      swatch.style.setProperty('--top', cssHex(def.top));
+      swatch.style.setProperty('--side', cssHex(def.side));
+      swatch.style.setProperty('--edge', cssHex(def.accent));
+
+      const tally = document.createElement('span');
+      tally.className = 'slot-count';
+      tally.textContent = '0';
+
+      slot.append(key, swatch, tally);
+      rail.append(slot);
+      return { blockId, slot, tally };
     });
   }
 
-  buildPips() {
-    this.el.pips.innerHTML = '';
-    this.pips = [];
-    for (let i = 0; i < 12; i += 1) {
+  makePips() {
+    const row = this.ui.pips;
+    row.textContent = '';
+    this.pipNodes = Array.from({ length: CRYSTAL_TOTAL }, () => {
       const pip = document.createElement('i');
-      this.el.pips.appendChild(pip);
-      this.pips.push(pip);
-    }
+      row.append(pip);
+      return pip;
+    });
   }
+
+  // -------------------------------------------------------------- routes
 
   setSelected(index) {
-    this.slots.forEach((slot, i) => slot.node.classList.toggle('selected', i === index));
-    const def = BLOCKS[HOTBAR[index]];
-    this.el.blockName.textContent = def.name;
-    this.el.blockBlurb.textContent = def.blurb;
+    this.hotbar.forEach((entry, i) => {
+      entry.slot.classList.toggle('selected', i === index);
+    });
+    const chosen = BLOCKS[HOTBAR[index]];
+    $('block-name').textContent = chosen.name;
+    $('block-blurb').textContent = chosen.blurb;
   }
 
-  showScreen(name) {
-    this.el.title.classList.toggle('hidden', name !== 'title');
-    this.el.fail.classList.toggle('hidden', name !== 'fail');
-    this.el.win.classList.toggle('hidden', name !== 'win');
-    this.el.hud.classList.toggle('hidden', name !== 'play');
+  showScreen(which) {
+    this.ui.title.classList.toggle('hidden', which !== 'title');
+    this.ui.lose.classList.toggle('hidden', which !== 'fail');
+    this.ui.win.classList.toggle('hidden', which !== 'win');
+    this.ui.hud.classList.toggle('hidden', which !== 'play');
   }
 
   hideLoading() {
-    this.el.loading.classList.add('hidden');
+    this.ui.loading.classList.add('hidden');
   }
 
-  toast(text, tone = 'info') {
-    const node = this.el.toast;
-    node.textContent = text;
+  /** Small pill under the top bar. Retriggered even when the words repeat. */
+  toast(message, tone = 'info') {
+    const node = this.ui.toast;
+    node.textContent = message;
     node.dataset.tone = tone;
     node.classList.remove('show');
     void node.offsetWidth;
     node.classList.add('show');
-    this.toastTime = 2.8;
+    this.toastClock = 2.7;
   }
 
-  /** The big centre banner, plus the full-screen flare that goes with it. */
-  flash(text, variant = 'flip') {
-    const node = this.el.banner;
-    node.textContent = text;
-    node.dataset.variant = variant;
-    node.classList.remove('show');
-    void node.offsetWidth;
-    node.classList.add('show');
-    this.el.flash.classList.remove('burst');
-    void this.el.flash.offsetWidth;
-    this.el.flash.classList.add('burst');
-    this.bannerTime = 1.7;
+  /** Gravity announcement plus the full-screen flare. */
+  flash(message, variant = 'flip') {
+    const banner = this.ui.banner;
+    banner.textContent = message;
+    banner.dataset.variant = variant;
+    banner.classList.remove('show');
+    void banner.offsetWidth;
+    banner.classList.add('show');
+
+    const flare = this.ui.flare;
+    flare.classList.remove('burst');
+    void flare.offsetWidth;
+    flare.classList.add('burst');
+
+    this.bannerClock = 1.7;
   }
+
+  // -------------------------------------------------------------- scan tiles
 
   buildMap(world) {
-    const size = 140;
-    const bake = (low) => {
-      const canvas = document.createElement('canvas');
-      canvas.width = size;
-      canvas.height = size;
-      const ctx = canvas.getContext('2d');
-      for (const key of world.columns.keys()) {
-        const [x, z] = key.split(',').map(Number);
-        const px = ((x + MAP_HALF) / (MAP_HALF * 2)) * size;
-        const py = ((z + MAP_HALF) / (MAP_HALF * 2)) * size;
-        const top = world.surfaceTopAt(x, z) ?? 6;
-        const near = 0.78 + Math.min(0.42, top / 24);
-        if (low) {
-          const lake = Math.hypot(x - world.pool.x, z - world.pool.z) < world.pool.r - 0.5;
-          if (lake) {
-            ctx.fillStyle = 'rgba(79,196,214,0.96)';
-          } else {
-            const grit = ((x * 7 + z * 13) % 5) / 40;
-            ctx.fillStyle = `rgba(${Math.round(112 * near)}, ${Math.round(186 * near)}, ${Math.round(86 * near + grit * 255)}, 0.97)`;
-          }
-        } else {
-          const glow = ((x * 5 - z * 3) % 7) / 50;
-          ctx.fillStyle = `rgba(${Math.round(76 * near)}, ${Math.round(88 * near)}, ${Math.round(170 * near + glow * 255)}, 0.97)`;
-        }
-        ctx.fillRect(px, py, 2, 2);
-      }
-      return canvas;
-    };
-    this.mapLow = bake(true);
-    this.mapHigh = bake(false);
+    this.tiles.low = this.bakeTile(world, true);
+    this.tiles.high = this.bakeTile(world, false);
   }
+
+  bakeTile(world, isLow) {
+    const canvas = document.createElement('canvas');
+    canvas.width = TILE;
+    canvas.height = TILE;
+    const pen = canvas.getContext('2d');
+    const span = SCAN_HALF * 2;
+
+    for (const cell of world.columns.keys()) {
+      const [wx, wz] = String(cell).split(',').map(Number);
+      if (!Number.isFinite(wx) || !Number.isFinite(wz)) continue;
+
+      const px = ((wx + SCAN_HALF) / span) * TILE;
+      const py = ((wz + SCAN_HALF) / span) * TILE;
+      const height = world.surfaceTopAt(wx, wz) ?? 6;
+      const lift = 0.72 + Math.min(0.4, height / 26);
+
+      if (isLow) {
+        const inPool = Math.hypot(wx - world.pool.x, wz - world.pool.z) < world.pool.r - 0.5;
+        if (inPool) {
+          pen.fillStyle = 'rgba(74, 199, 219, 0.96)';
+        } else {
+          const grain = ((wx * 11 + wz * 5) % 7) / 70;
+          const r = Math.round(116 * lift);
+          const g = Math.round(190 * lift + grain * 120);
+          const b = Math.round(92 * lift);
+          pen.fillStyle = `rgba(${r}, ${g}, ${b}, 0.97)`;
+        }
+      } else {
+        const vein = ((wx * 3 - wz * 9) % 5) / 60;
+        const r = Math.round(80 * lift);
+        const g = Math.round(94 * lift);
+        const b = Math.round(178 * lift + vein * 255);
+        pen.fillStyle = `rgba(${r}, ${g}, ${b}, 0.97)`;
+      }
+
+      pen.fillRect(px, py, 2, 2);
+    }
+    return canvas;
+  }
+
+  // -------------------------------------------------------------- per-frame
 
   update(state) {
-    const { crystals, total, timeLeft, placed, flips, score, up, selected, counts, nearest, yaw } = state;
+    const {
+      crystals = 0, total = CRYSTAL_TOTAL, timeLeft = 600, placed = 0,
+      flips = 0, score = 0, up = 1, selected = 0, counts = {},
+      nearest = null, yaw = 0, aiming = false, dt = 0,
+    } = state;
 
-    this.el.crystals.innerHTML = `${crystals}<span>/${total}</span>`;
-    this.pips.forEach((pip, i) => pip.classList.toggle('lit', i < crystals));
+    // crystals
+    this.ui.crystals.innerHTML = `${crystals}<span>/${total}</span>`;
+    this.pipNodes.forEach((pip, i) => pip.classList.toggle('lit', i < crystals));
 
-    const seconds = Math.max(0, Math.ceil(timeLeft));
-    this.el.timer.textContent = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
-    this.el.timer.classList.toggle('urgent', seconds <= 60);
-    this.el.timerBar.style.transform = `scaleX(${Math.max(0, Math.min(1, timeLeft / 600))})`;
+    // clock
+    this.ui.timer.textContent = clockText(timeLeft);
+    const lowTime = timeLeft <= 60;
+    this.ui.timer.classList.toggle('urgent', lowTime);
+    this.ui.timer.parentElement?.classList.toggle('urgent', lowTime);
+    this.ui.timerBar.style.transform = `scaleX(${Math.max(0, Math.min(1, timeLeft / 600))})`;
+    this.ui.dayPhase.textContent = daySegment(state.phase ?? 0.38);
 
-    const phase = state.phase ?? 0.3;
-    this.el.dayphase.textContent = phase < 0.12 || phase > 0.88 ? 'NIGHT'
-      : phase < 0.22 ? 'DAWN' : phase < 0.7 ? 'DAY' : 'DUSK';
+    // gravity
+    const mirrored = up === -1;
+    this.ui.gravity.textContent = mirrored ? 'UP' : 'DOWN';
+    this.ui.gravityArrow.textContent = mirrored ? '▲' : '▼';
+    this.ui.gravityRow.classList.toggle('inverted', mirrored);
+    this.ui.gauge.classList.toggle('flipped', mirrored);
+    this.ui.island.textContent = mirrored ? 'MIRROR ISLE' : 'LOW ISLE';
 
-    this.el.gravity.textContent = up === 1 ? 'DOWN' : 'UP';
-    this.el.gravityArrow.textContent = up === 1 ? '▼' : '▲';
-    this.el.gravityRow.classList.toggle('inverted', up === -1);
-    this.el.island.textContent = up === 1 ? 'LOW ISLE' : 'MIRROR ISLE';
-    this.el.gauge.classList.toggle('flipped', up === -1);
+    // tally
+    this.ui.score.textContent = String(score);
+    this.ui.built.textContent = String(placed);
+    this.ui.flips.textContent = String(flips);
 
-    this.el.score.textContent = String(score);
-    this.el.built.textContent = String(placed);
-    this.el.flips.textContent = String(flips);
-
-    this.slots.forEach((slot, i) => {
-      const id = HOTBAR[i];
-      const count = counts[id] ?? 0;
-      slot.count.textContent = String(count);
-      slot.node.classList.toggle('empty', count <= 0);
-      slot.node.classList.toggle('selected', i === selected);
+    // hotbar
+    this.hotbar.forEach((entry, i) => {
+      const have = counts[entry.blockId] ?? 0;
+      entry.tally.textContent = String(have);
+      entry.slot.classList.toggle('empty', have <= 0);
+      entry.slot.classList.toggle('selected', i === selected);
     });
 
+    // compass
     if (nearest) {
       const bearing = Math.atan2(nearest.dx, -nearest.dz) + yaw;
-      this.el.compass.style.transform = `rotate(${bearing}rad)`;
-      this.el.compassDistance.textContent = `${Math.round(nearest.distance)}m`;
-      this.el.compassDistance.dataset.up = nearest.dy > 2 ? 'above' : nearest.dy < -2 ? 'below' : 'level';
-      this.el.compassName.textContent = nearest.label ?? 'SHARD';
+      this.ui.needle.style.transform = `rotate(${bearing}rad)`;
+      this.ui.distance.textContent = `${Math.round(nearest.distance)}m`;
+      this.ui.distance.dataset.up = nearest.dy > 2 ? 'above' : nearest.dy < -2 ? 'below' : 'level';
+      this.ui.shardName.textContent = nearest.label ?? 'SHARD';
     } else {
-      this.el.compassDistance.textContent = '—';
-      this.el.compassDistance.dataset.up = 'level';
-      this.el.compassName.textContent = 'ALL FOUND';
+      this.ui.distance.textContent = '—';
+      this.ui.distance.dataset.up = 'level';
+      this.ui.shardName.textContent = 'ALL FOUND';
     }
 
-    this.el.crosshair.classList.toggle('aiming', Boolean(state.aiming));
+    this.ui.crosshair.classList.toggle('aiming', Boolean(aiming));
 
-    if (this.toastTime > 0) {
-      this.toastTime -= state.dt ?? 0;
-      if (this.toastTime <= 0) this.el.toast.classList.remove('show');
+    // transient timers
+    if (this.toastClock > 0) {
+      this.toastClock -= dt;
+      if (this.toastClock <= 0) this.ui.toast.classList.remove('show');
     }
-    if (this.bannerTime > 0) {
-      this.bannerTime -= state.dt ?? 0;
-      if (this.bannerTime <= 0) {
-        this.el.banner.classList.remove('show');
-        this.el.flash.classList.remove('burst');
+    if (this.bannerClock > 0) {
+      this.bannerClock -= dt;
+      if (this.bannerClock <= 0) {
+        this.ui.banner.classList.remove('show');
+        this.ui.flare.classList.remove('burst');
       }
     }
   }
 
-  drawMinimap(world, player, crystals, dt) {
-    const ctx = this.mapCtx;
-    this.pulse += dt * 2.6;
+  drawMinimap(world, player, crystals) {
+    const pen = this.scan;
+    this.scanClock += 0.032;
 
-    ctx.clearRect(0, 0, MAP_W, MAP_H);
-    ctx.fillStyle = 'rgba(7,15,30,0.74)';
-    rounded(ctx, 0, 0, MAP_W, MAP_H, 10);
-    ctx.fill();
+    pen.clearRect(0, 0, CANVAS_W, CANVAS_H);
+    pen.fillStyle = 'rgba(6, 14, 27, 0.76)';
+    roundRect(pen, 0, 0, CANVAS_W, CANVAS_H, 10);
+    pen.fill();
 
     const discs = [
-      { cx: 53, cy: 59, image: this.mapLow, side: 'low', rim: 'rgba(146,232,168,0.6)', label: 'LOW ISLE' },
-      { cx: 151, cy: 59, image: this.mapHigh, side: 'high', rim: 'rgba(150,186,255,0.62)', label: 'MIRROR' },
+      { cx: 53, cy: 58, side: 'low', tile: this.tiles.low, label: 'LOW ISLE', sub: 'SURFACE' },
+      { cx: 151, cy: 58, side: 'high', tile: this.tiles.high, label: 'MIRROR', sub: 'INVERTED' },
     ];
-
-    for (const disc of discs) {
-      const here = (disc.side === 'low' && player.up === 1) || (disc.side === 'high' && player.up === -1);
-
-      ctx.save();
-      ctx.beginPath();
-      ctx.arc(disc.cx, disc.cy, DISC, 0, Math.PI * 2);
-      ctx.clip();
-
-      const base = ctx.createRadialGradient(disc.cx, disc.cy, 3, disc.cx, disc.cy, DISC);
-      base.addColorStop(0, 'rgba(24,44,72,0.9)');
-      base.addColorStop(1, 'rgba(5,11,22,0.95)');
-      ctx.fillStyle = base;
-      ctx.fillRect(disc.cx - DISC, disc.cy - DISC, DISC * 2, DISC * 2);
-
-      if (disc.image) {
-        ctx.globalAlpha = here ? 0.95 : 0.55;
-        ctx.drawImage(disc.image, disc.cx - DISC, disc.cy - DISC, DISC * 2, DISC * 2);
-        ctx.globalAlpha = 1;
-      }
-
-      ctx.strokeStyle = 'rgba(185,226,255,0.08)';
-      ctx.lineWidth = 0.8;
-      for (let i = -2; i <= 2; i += 1) {
-        const off = (i / 5) * DISC;
-        ctx.beginPath();
-        ctx.moveTo(disc.cx - DISC, disc.cy + off);
-        ctx.lineTo(disc.cx + DISC, disc.cy + off);
-        ctx.moveTo(disc.cx + off, disc.cy - DISC);
-        ctx.lineTo(disc.cx + off, disc.cy + DISC);
-        ctx.stroke();
-      }
-
-      const marks = disc.side === 'low'
-        ? [world.anchors.arch, world.anchors.tower, world.anchors.shrine, world.anchors.dock]
-        : [world.anchors.highShrine, world.anchors.spire];
-      for (const mark of marks) {
-        if (!mark) continue;
-        const mx = disc.cx + (mark.x / MAP_HALF) * DISC;
-        const my = disc.cy + (mark.z / MAP_HALF) * DISC;
-        ctx.save();
-        ctx.translate(mx, my);
-        ctx.rotate(Math.PI / 4);
-        ctx.fillStyle = 'rgba(226,244,255,0.45)';
-        ctx.fillRect(-1.6, -1.6, 3.2, 3.2);
-        ctx.restore();
-      }
-
-      crystals.forEach((crystal, index) => {
-        if (crystal.collected) return;
-        const onDisc = disc.side === 'low' ? crystal.side !== 'high' : crystal.side === 'high';
-        if (!onDisc) return;
-        const cx = disc.cx + (crystal.x / MAP_HALF) * DISC;
-        const cy = disc.cy + (crystal.z / MAP_HALF) * DISC;
-        const r = 1.9 + Math.sin(this.pulse + index) * 0.7;
-        ctx.fillStyle = 'rgba(150,240,255,0.2)';
-        ctx.beginPath();
-        ctx.arc(cx, cy, r + 2.8, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.fillStyle = '#c9faff';
-        ctx.beginPath();
-        ctx.arc(cx, cy, r, 0, Math.PI * 2);
-        ctx.fill();
-      });
-
-      if (here) {
-        const cx = disc.cx + (player.pos.x / MAP_HALF) * DISC;
-        const cy = disc.cy + (player.pos.z / MAP_HALF) * DISC;
-        ctx.save();
-        ctx.translate(cx, cy);
-        ctx.rotate(-player.yaw + Math.PI);
-        ctx.fillStyle = '#fff5d6';
-        ctx.beginPath();
-        ctx.moveTo(0, -4.6);
-        ctx.lineTo(3, 3.4);
-        ctx.lineTo(0, 1.8);
-        ctx.lineTo(-3, 3.4);
-        ctx.closePath();
-        ctx.fill();
-        ctx.restore();
-      }
-
-      ctx.restore();
-
-      ctx.strokeStyle = here ? disc.rim : 'rgba(150,200,240,0.22)';
-      ctx.lineWidth = here ? 1.3 : 0.9;
-      ctx.beginPath();
-      ctx.arc(disc.cx, disc.cy, DISC, 0, Math.PI * 2);
-      ctx.stroke();
-
-      ctx.fillStyle = here ? 'rgba(232,248,255,0.92)' : 'rgba(196,224,246,0.55)';
-      ctx.font = '600 7px ui-monospace, Menlo, monospace';
-      ctx.textAlign = 'center';
-      ctx.fillText(disc.label, disc.cx, 112);
-      ctx.fillStyle = 'rgba(170,214,246,0.42)';
-      ctx.font = '500 6px ui-monospace, Menlo, monospace';
-      ctx.fillText(disc.side === 'low' ? 'SURFACE' : 'INVERTED', disc.cx, 122);
-    }
 
     const lowLeft = crystals.filter((c) => !c.collected && c.side !== 'high').length;
     const highLeft = crystals.filter((c) => !c.collected && c.side === 'high').length;
-    this.el.mapLow.textContent = String(lowLeft);
-    this.el.mapHigh.textContent = String(highLeft);
-    this.el.mapPlayer.textContent = player.up === 1 ? 'LOWER' : 'UPPER';
-    this.el.mapPlayer.dataset.side = player.up === 1 ? 'low' : 'high';
+
+    for (const disc of discs) {
+      const standing = disc.side === 'low' ? player.up === 1 : player.up === -1;
+      pen.save();
+      pen.beginPath();
+      pen.arc(disc.cx, disc.cy, SCAN_R, 0, Math.PI * 2);
+      pen.clip();
+
+      const bed = pen.createRadialGradient(disc.cx, disc.cy, 2, disc.cx, disc.cy, SCAN_R);
+      bed.addColorStop(0, 'rgba(23, 43, 70, 0.92)');
+      bed.addColorStop(1, 'rgba(4, 10, 21, 0.96)');
+      pen.fillStyle = bed;
+      pen.fillRect(disc.cx - SCAN_R, disc.cy - SCAN_R, SCAN_R * 2, SCAN_R * 2);
+
+      if (disc.tile) {
+        pen.globalAlpha = standing ? 0.94 : 0.5;
+        pen.drawImage(disc.tile, disc.cx - SCAN_R, disc.cy - SCAN_R, SCAN_R * 2, SCAN_R * 2);
+        pen.globalAlpha = 1;
+      }
+
+      // crosshair graticule
+      pen.strokeStyle = 'rgba(190, 228, 255, 0.07)';
+      pen.lineWidth = 0.8;
+      for (let step = -2; step <= 2; step += 1) {
+        if (step === 0) continue;
+        const offset = (step / 5) * SCAN_R;
+        pen.beginPath();
+        pen.moveTo(disc.cx - SCAN_R, disc.cy + offset);
+        pen.lineTo(disc.cx + SCAN_R, disc.cy + offset);
+        pen.moveTo(disc.cx + offset, disc.cy - SCAN_R);
+        pen.lineTo(disc.cx + offset, disc.cy + SCAN_R);
+        pen.stroke();
+      }
+
+      // landmarks as little diamonds
+      const marks = disc.side === 'low'
+        ? [world.anchors?.arch, world.anchors?.tower, world.anchors?.shrine, world.anchors?.dock]
+        : [world.anchors?.highShrine, world.anchors?.spire];
+      pen.fillStyle = 'rgba(228, 246, 255, 0.42)';
+      for (const mark of marks) {
+        if (!mark) continue;
+        const mx = disc.cx + (mark.x / SCAN_HALF) * SCAN_R;
+        const my = disc.cy + (mark.z / SCAN_HALF) * SCAN_R;
+        pen.save();
+        pen.translate(mx, my);
+        pen.rotate(Math.PI / 4);
+        pen.fillRect(-1.5, -1.5, 3, 3);
+        pen.restore();
+      }
+
+      // crystals still out there
+      crystals.forEach((crystal, i) => {
+        if (crystal.collected) return;
+        const sameSide = disc.side === 'low' ? crystal.side !== 'high' : crystal.side === 'high';
+        if (!sameSide) return;
+        const sx = disc.cx + (crystal.x / SCAN_HALF) * SCAN_R;
+        const sy = disc.cy + (crystal.z / SCAN_HALF) * SCAN_R;
+        const radius = 1.8 + Math.sin(this.scanClock + i * 0.9) * 0.6;
+        pen.fillStyle = 'rgba(150, 240, 255, 0.18)';
+        pen.beginPath();
+        pen.arc(sx, sy, radius + 2.6, 0, Math.PI * 2);
+        pen.fill();
+        pen.fillStyle = '#d3fbff';
+        pen.beginPath();
+        pen.arc(sx, sy, radius, 0, Math.PI * 2);
+        pen.fill();
+      });
+
+      // the wanderer
+      if (standing) {
+        const px = disc.cx + (player.pos.x / SCAN_HALF) * SCAN_R;
+        const py = disc.cy + (player.pos.z / SCAN_HALF) * SCAN_R;
+        pen.save();
+        pen.translate(px, py);
+        pen.rotate(-player.yaw + Math.PI);
+        pen.fillStyle = '#fff4d2';
+        pen.beginPath();
+        pen.moveTo(0, -4.4);
+        pen.lineTo(2.9, 3.2);
+        pen.lineTo(0, 1.7);
+        pen.lineTo(-2.9, 3.2);
+        pen.closePath();
+        pen.fill();
+        pen.restore();
+      }
+
+      pen.restore();
+
+      pen.strokeStyle = standing ? 'rgba(160, 236, 255, 0.68)' : 'rgba(150, 200, 240, 0.2)';
+      pen.lineWidth = standing ? 1.3 : 0.9;
+      pen.beginPath();
+      pen.arc(disc.cx, disc.cy, SCAN_R, 0, Math.PI * 2);
+      pen.stroke();
+
+      pen.textAlign = 'center';
+      pen.fillStyle = standing ? 'rgba(234, 249, 255, 0.95)' : 'rgba(196, 224, 246, 0.5)';
+      pen.font = '600 7px ui-monospace, Menlo, monospace';
+      pen.fillText(disc.label, disc.cx, 110);
+      pen.fillStyle = 'rgba(170, 214, 246, 0.4)';
+      pen.font = '500 6px ui-monospace, Menlo, monospace';
+      pen.fillText(disc.sub, disc.cx, 120);
+    }
+
+    this.ui.mapLow.textContent = String(lowLeft);
+    this.ui.mapHigh.textContent = String(highLeft);
+    this.ui.mapPlayer.textContent = player.up === 1 ? 'LOWER' : 'UPPER';
+    this.ui.mapPlayer.dataset.side = player.up === 1 ? 'low' : 'high';
   }
 
+  // -------------------------------------------------------------- end cards
+
   showFail({ kicker, title, reason, crystals, total, built, survived, score }) {
-    this.el.failKicker.textContent = kicker;
-    this.el.failTitle.textContent = title;
-    this.el.failReason.textContent = reason;
-    this.el.failCrystals.textContent = `${crystals}/${total}`;
-    this.el.failBuilt.textContent = String(built);
+    this.ui.loseKicker.textContent = kicker;
+    this.ui.loseTitle.textContent = title;
+    this.ui.loseReason.textContent = reason;
+    this.ui.loseCrystals.textContent = `${crystals}/${total}`;
+    this.ui.loseBuilt.textContent = String(built);
     const m = Math.floor(survived / 60);
     const s = Math.floor(survived % 60);
-    this.el.failTime.textContent = `${m}:${String(s).padStart(2, '0')}`;
-    this.el.failScore.textContent = String(score);
+    this.ui.loseTime.textContent = `${m}:${pad2(s)}`;
+    this.ui.loseScore.textContent = String(score);
     this.showScreen('fail');
   }
 
   showWin({ timeLeft, built, flips, score }) {
     const m = Math.floor(timeLeft / 60);
     const s = Math.floor(timeLeft % 60);
-    this.el.winTime.textContent = `${m}:${String(s).padStart(2, '0')}`;
-    this.el.winBuilt.textContent = String(built);
-    this.el.winFlips.textContent = String(flips);
-    this.el.winScore.textContent = String(score);
+    this.ui.winTime.textContent = `${m}:${pad2(s)}`;
+    this.ui.winBuilt.textContent = String(built);
+    this.ui.winFlips.textContent = String(flips);
+    this.ui.winScore.textContent = String(score);
     this.showScreen('win');
   }
 }
