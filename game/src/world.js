@@ -959,7 +959,8 @@ export class VoxelWorld {
       crystal.aura.rotation.z = Math.sin(swing * 0.5) * 0.3;
       crystal.ring.rotation.z = time * 0.9 + crystal.phase;
       crystal.halo.material.opacity = 0.66 + Math.sin(time * 2.1 + crystal.phase) * 0.2;
-      crystal.beam.material.opacity = 0.06 + Math.sin(time * 1.1 + crystal.phase) * 0.025;
+      const boost = crystal.beamBoost ?? 1;
+      crystal.beam.material.opacity = (0.06 + Math.sin(time * 1.1 + crystal.phase) * 0.025) * boost;
     }
   }
 

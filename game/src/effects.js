@@ -288,7 +288,7 @@ export class Effects {
   }
 
   /** The signature burst of a gravity flip: a wide two-tone vortex plus three shockwaves. */
-  flipBurst(x, y, z, up) {
+  flipBurst(x, y, z, up, ringScale = 1) {
     for (let i = 0; i < 150; i += 1) {
       const angle = this.rng() * Math.PI * 2;
       const lift = i % 5 === 0 ? -6 : 5 + this.rng() * 11;
@@ -310,9 +310,9 @@ export class Effects {
         lift: 15, spread: 0.8,
       });
     }
-    this.ring(x, y, z, 0xcaf8ff, 9.5, 1.0, 1);
-    this.ring(x, y, z, 0xffe6a8, 6.2, 0.8, 0.7);
-    this.ring(x, y, z, 0x9fe8ff, 13.5, 1.3, 1);
+    this.ring(x, y, z, 0xcaf8ff, 9.5 * ringScale, 1.0, 1);
+    this.ring(x, y, z, 0xffe6a8, 6.2 * ringScale, 0.8, 0.7);
+    this.ring(x, y, z, 0x9fe8ff, 13.5 * ringScale, 1.3, 1);
   }
 
   ring(x, y, z, color, size = 4, life = 0.7, flat = 1) {

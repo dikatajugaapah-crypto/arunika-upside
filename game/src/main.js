@@ -124,6 +124,23 @@ const heldLight = new THREE.PointLight(0x9fe9ff, 0, 6);
 camera.add(heldLight);
 heldLight.position.set(0.4, -0.3, -0.8);
 
+// Hero light and aura for the staged stills: the wanderer reads against the dark mirror isle.
+const heroLight = new THREE.PointLight(0xfff0d4, 0, 20, 1.5);
+heroLight.visible = false;
+scene.add(heroLight);
+
+const heroGlow = new THREE.Sprite(new THREE.SpriteMaterial({
+  map: world.haloTexture,
+  color: 0x9fe9ff,
+  transparent: true,
+  depthWrite: false,
+  blending: THREE.AdditiveBlending,
+  opacity: 0.3,
+}));
+heroGlow.scale.set(2.5, 2.5, 1);
+heroGlow.visible = false;
+scene.add(heroGlow);
+
 function resize() {
   const width = window.innerWidth;
   const height = window.innerHeight;
@@ -157,6 +174,8 @@ function resetRun() {
 
   world.resetCrystals();
   effects.reset();
+  heroLight.visible = false;
+  heroGlow.visible = false;
   player.respawn();
   player.avatar.visible = false;
   held.visible = true;
@@ -479,6 +498,26 @@ function hudState(dt) {
 
 // ---- screenshot staging --------------------------------------------------------------
 
+function lightHero(camPos) {
+  const p = player.pos;
+  const dx = camPos[0] - p.x;
+  const dy = camPos[1] - (p.y + 1);
+  const dz = camPos[2] - p.z;
+  const len = Math.hypot(dx, dy, dz) || 1;
+  heroLight.position.set(p.x + (dx / len) * 3.6, p.y + 1 + (dy / len) * 3.6, p.z + (dz / len) * 3.6);
+  heroLight.visible = true;
+  heroGlow.position.set(p.x, p.y + 0.9, p.z);
+  heroGlow.visible = true;
+}
+
+/** A crystal made louder for the stills: a brighter halo and a long pillar of light. */
+function beacon(crystal, strength = 5, downward = false) {
+  if (!crystal) return;
+  crystal.beamBoost = strength;
+  crystal.beam.position.y = downward ? -11 : 11;
+  crystal.halo.scale.set(5.2, 5.2, 1);
+}
+
 function carveQuarry() {
   const top = world.surfaceTopAt(18, 7) ?? 6;
   // A shallow stepped quarry in the mossgrove, with ember and skyglass in the cut faces.
@@ -530,17 +569,17 @@ function stageShot() {
     heldCube.material.color.setHex(BLOCKS[4].top);
 
     const top = carveQuarry();
-    player.pos.set(18.5, top + 1.02, 10.8);
+    player.pos.set(18.5, top + 1.02, 2.5);
     player.vel.set(0, 0, 0);
     player.up = 1;
-    player.yaw = 0.12;
-    player.pitch = -0.24;
+    player.yaw = 3.06;
+    player.pitch = -0.3;
     player.onGround = true;
     player.syncAvatar();
     player.avatar.visible = false;
     held.visible = true;
 
-    [0, 1, 2, 4].forEach((index) => world.collectCrystal(world.crystals[index]));
+    [0, 1, 3, 5].forEach((index) => world.collectCrystal(world.crystals[index]));
     world.flushDirty(600);
     highlight.visible = true;
     highlight.position.set(17.5, top - 0.5, 5.5);
@@ -563,25 +602,32 @@ function stageShot() {
     heldCube.material.color.setHex(BLOCKS[6].top);
     [0, 1, 2, 3, 5, 7, 9].forEach((index) => world.collectCrystal(world.crystals[index]));
 
-    player.pos.set(-19, 34, 9);
-    player.vel.set(0, 4.2, 0);
+    player.pos.set(24, 26, 10);
+    player.vel.set(0, -3.4, 0);
     player.up = -1;
-    player.yaw = 0.7;
+    player.yaw = 2.5;
     player.pitch = 0.15;
     player.onGround = false;
     player.syncAvatar();
     player.avatar.visible = true;
     held.visible = false;
 
+    beacon(world.crystals[6], 6, true);
+    beacon(world.crystals[10], 5, true);
+    beacon(world.crystals[4], 3.5);
     world.flushDirty(600);
     state.roll = Math.PI;
-    effects.flipBurst(player.pos.x, player.pos.y + 0.9, player.pos.z, -1);
+    // Rings the wanderer has already climbed through, plus the burst at their feet.
+    for (let i = 1; i <= 5; i += 1) {
+      effects.flipBurst(player.pos.x - i * 0.5, player.pos.y - 2 - i * 5.2, player.pos.z - i * 0.4, -1, 0.55);
+    }
     state.cine = {
-      position: [-35, 20, 31],
-      look: [-16, 37, 6],
-      fov: 70,
-      roll: 0.1,
+      position: [40, 18, 38],
+      look: [8, 33, 2],
+      fov: 76,
+      roll: 0.06,
     };
+    lightHero(state.cine.position);
     hud.flash('GRAVITY INVERTED — FALLING UP');
     document.getElementById('flash').classList.add('flare');
     return;
@@ -591,47 +637,56 @@ function stageShot() {
     sky.setPhase(0.53);
     state.timeLeft = 96;
     state.collected = 11;
-    state.placed = 74;
+    state.placed = 99;
     state.flips = 5;
     state.counts = { 1: 2, 2: 0, 3: 4, 4: 0, 5: 3, 6: 1, 7: 0, 8: 2 };
     state.selected = 4;
     hud.setSelected(4);
     heldCube.material.color.setHex(BLOCKS[5].top);
 
-    // A skyglass stair the wanderer built from the watchtower deck to the Edge Shard.
-    const deck = world.anchors.tower.deck + 2;
-    const steps = 26;
+    // A two-wide skyglass stair the wanderer laid from the low isle's rim up across the void to
+    // the far shard hanging under the mirror isle.
+    const from = { x: 22, y: 8, z: 9 };
+    const to = { x: -7, y: 47, z: -11 };
+    const steps = to.y - from.y;
     for (let i = 0; i <= steps; i += 1) {
-      const x = 11 + Math.round(i * 0.36);
-      const z = 13 - Math.round(i * 0.72);
-      const y = deck + i;
-      world.set(x, y, z, i % 3 === 0 ? 8 : 5);
-      world.set(x + 1, y, z, i % 3 === 0 ? 5 : 8);
-      if (i % 5 === 0) world.set(x, y - 1, z, 3);
-      if (i % 6 === 0) world.set(x, y + 1, z + 1, 1);
+      const t = i / steps;
+      const x = Math.round(from.x + (to.x - from.x) * t);
+      const z = Math.round(from.z + (to.z - from.z) * t);
+      const y = from.y + i;
+      world.set(x, y, z, i % 4 === 0 ? 6 : 5);
+      world.set(x, y, z + 1, i % 4 === 0 ? 5 : 6);
+      if (i % 4 === 0) world.set(x, y + 1, z + 1, i % 8 === 0 ? 4 : 8);
+      if (i % 7 === 0) world.set(x, y - 1, z, 3);
+      if (i % 9 === 4) world.set(x + 1, y, z + 1, 4);
     }
+    world.lamp(to.x, to.y + 2, to.z + 1, 0xffe0a0, 1.25);
 
-    const endY = deck + steps;
-    player.pos.set(19.5, endY + 1.02, -4.5);
+    const stand = 30;
+    const sx = Math.round(from.x + (to.x - from.x) * (stand / steps));
+    const sz = Math.round(from.z + (to.z - from.z) * (stand / steps));
+    player.pos.set(sx + 0.5, from.y + stand + 1.02, sz + 0.5);
     player.vel.set(0, 0, 0);
     player.up = 1;
-    player.yaw = 2.1;
-    player.pitch = -0.02;
+    player.yaw = 0.94;
+    player.pitch = 0.22;
     player.onGround = true;
     player.syncAvatar();
     player.avatar.visible = true;
     held.visible = false;
 
     world.crystals.forEach((crystal, index) => {
-      if (index !== 10) world.collectCrystal(crystal);
+      if (index !== 9) world.collectCrystal(crystal);
     });
-    world.flushDirty(600);
+    beacon(world.crystals[9], 7, true);
+    world.flushDirty(900);
     state.cine = {
-      position: [45, 44, 27],
-      look: [14, endY - 1, 0],
-      fov: 64,
+      position: [2, 30, 30],
+      look: [-2, 38, -8],
+      fov: 78,
       roll: 0,
     };
+    lightHero(state.cine.position);
     hud.toast('The last shard, one step above.', 'gain');
   }
 }
@@ -666,6 +721,7 @@ function tick() {
   const dt = Math.min(clock.getDelta(), 0.05);
   const simDt = shot ? 1 / 60 : dt;
   state.frame += 1;
+  if (shot) window.__frameCount = state.frame;
 
   heldCube.rotation.y += simDt * 0.6;
   held.position.y = -0.4 + Math.sin(state.elapsed * 2.1) * 0.012;
@@ -772,4 +828,5 @@ function tick() {
 
 stageShot();
 hud.showScreen(shot && shot !== 'title' ? 'play' : 'title');
+if (shot) window.__stage = { state, player, camera, world, effects, sky, hud, scene, renderer };
 renderer.setAnimationLoop(tick);
