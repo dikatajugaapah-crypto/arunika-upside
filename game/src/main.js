@@ -1,11 +1,12 @@
 // ARUNIKA UPSIDE — entry point.
 //
-// You wake on a floating isle with its mirror hanging upside down overhead. Walk off the edge and
-// the void throws you upward onto that mirror; press F to fall either way at will. Twelve sky
-// crystals are spread across both sides. Ten minutes, then the isles drift apart for good.
+// A wandering builder wakes on a floating island whose mirror hangs overhead.
+// Step off the edge and the void throws you up instead of swallowing you; F
+// swaps which way "down" points. Twelve sky crystals hang across both sides.
+// Ten minutes later the isles drift apart for good.
 //
 //   ?shot=title|mining|flip|bridge   stage one of the four hand-in stills
-//   ?seed=N                          rebuild from another seed (the hand-in seed is fixed)
+//   ?seed=N                          rebuild from another seed (hand-in seed fixed)
 
 import * as THREE from 'three';
 import { VoxelWorld, PLAYER_HEIGHT } from './world.js';
@@ -17,21 +18,23 @@ import { HUD } from './hud.js';
 import { AudioEngine } from './audio.js';
 import { damp } from './random.js';
 
-const DEFAULT_SEED = 20261129;
-const ROUND_SECONDS = 600;
-const TOTAL_CRYSTALS = 12;
-const REACH = 6.2;
-const VOID_LOW = -20;
-const VOID_HIGH = 104;
-const START_STOCK = { 1: 18, 2: 10, 3: 14, 4: 5, 5: 10, 6: 8, 7: 8, 8: 12 };
+const HAND_IN_SEED = 20261129;
+const ROUND_LENGTH = 600;
+const CRYSTAL_TOTAL = 12;
+const BUILD_REACH = 6.2;
+const VOID_CEILING = 104;
+const VOID_FLOOR = -20;
+const STARTING_STOCK = { 1: 18, 2: 10, 3: 14, 4: 5, 5: 10, 6: 8, 7: 8, 8: 12 };
 
 window.addEventListener('error', (event) => {
   window.__err = String(event.message ?? event.error ?? 'error');
 });
 
-const params = new URLSearchParams(window.location.search);
-const shot = params.get('shot');
-const seed = Number(params.get('seed')) || DEFAULT_SEED;
+const query = new URLSearchParams(window.location.search);
+const still = query.get('shot');
+const seedOverride = Number(query.get('seed')) || HAND_IN_SEED;
+
+// ---- renderer and scene ----------------------------------------------------------------
 
 const canvas = document.getElementById('scene');
 const renderer = new THREE.WebGLRenderer({
@@ -40,7 +43,7 @@ const renderer = new THREE.WebGLRenderer({
   powerPreference: 'high-performance',
   stencil: false,
 });
-renderer.setPixelRatio(shot ? 1 : Math.min(window.devicePixelRatio || 1, 2));
+renderer.setPixelRatio(still ? 1 : Math.min(window.devicePixelRatio || 1, 2));
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.08;
@@ -51,10 +54,10 @@ const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(74, window.innerWidth / window.innerHeight, 0.08, 520);
 scene.add(camera);
 
-const sky = new Sky(scene, seed);
+const sky = new Sky(scene, seedOverride);
 sky.setPhase(0.38);
 
-const world = new VoxelWorld(seed);
+const world = new VoxelWorld(seedOverride);
 scene.add(world.group);
 
 const player = new Player(world);
@@ -65,20 +68,20 @@ const hud = new HUD();
 const audio = new AudioEngine();
 hud.buildMap(world);
 
-const input = { forward: false, back: false, left: false, right: false, jump: false, sprint: false };
-const mouse = { left: false, right: false };
+const keys = { forward: false, back: false, left: false, right: false, jump: false, sprint: false };
+const buttons = { mine: false, build: false };
 
 const state = {
   phase: 'title',
-  shot,
-  frozen: Boolean(shot),
+  shot: still,
+  frozen: Boolean(still),
   elapsed: 0,
-  timeLeft: ROUND_SECONDS,
+  timeLeft: ROUND_LENGTH,
   placed: 0,
   flips: 0,
   collected: 0,
   selected: 0,
-  counts: { ...START_STOCK },
+  counts: { ...STARTING_STOCK },
   sinceMine: 0,
   sincePlace: 0,
   sinceHud: 1,
@@ -93,43 +96,42 @@ const state = {
   readyFrames: 0,
 };
 
-if (shot) document.body.classList.add('shot');
+if (still) document.body.classList.add('shot');
 
-// ---- camera furniture ----------------------------------------------------------------
+// ---- held block and aim outline ---------------------------------------------------------
 
-const highlight = new THREE.LineSegments(
+const aimOutline = new THREE.LineSegments(
   new THREE.EdgesGeometry(new THREE.BoxGeometry(1.01, 1.01, 1.01)),
   new THREE.LineBasicMaterial({ color: 0xf2ffff, transparent: true, opacity: 0.9 }),
 );
-highlight.visible = false;
-scene.add(highlight);
+aimOutline.visible = false;
+scene.add(aimOutline);
 
-const held = new THREE.Group();
-const heldCube = new THREE.Mesh(
+const heldRig = new THREE.Group();
+const heldBlock = new THREE.Mesh(
   new THREE.BoxGeometry(0.3, 0.3, 0.3),
   new THREE.MeshLambertMaterial({ color: 0x7ec95a }),
 );
-heldCube.rotation.set(0.5, 0.7, 0.15);
-const heldEdge = new THREE.LineSegments(
+heldBlock.rotation.set(0.5, 0.7, 0.15);
+heldBlock.add(new THREE.LineSegments(
   new THREE.EdgesGeometry(new THREE.BoxGeometry(0.302, 0.302, 0.302)),
   new THREE.LineBasicMaterial({ color: 0x0b1826, transparent: true, opacity: 0.4 }),
-);
-heldCube.add(heldEdge);
-held.add(heldCube);
-held.position.set(0.52, -0.44, -1.2);
-held.scale.setScalar(0.62);
-camera.add(held);
+));
+heldRig.add(heldBlock);
+heldRig.position.set(0.52, -0.44, -1.2);
+heldRig.scale.setScalar(0.62);
+camera.add(heldRig);
 
-const heldLight = new THREE.PointLight(0x9fe9ff, 0, 6);
-camera.add(heldLight);
-heldLight.position.set(0.4, -0.3, -0.8);
+const heldLamp = new THREE.PointLight(0x9fe9ff, 0, 6);
+heldLamp.position.set(0.4, -0.3, -0.8);
+camera.add(heldLamp);
 
-// Hero light and aura for the staged stills: the wanderer reads against the dark mirror isle.
-const heroLight = new THREE.PointLight(0xfff0d4, 0, 20, 1.5);
-heroLight.visible = false;
-scene.add(heroLight);
+// Make the staged wanderer read against a dark mirror isle.
+const heroLamp = new THREE.PointLight(0xfff0d4, 0, 20, 1.5);
+heroLamp.visible = false;
+scene.add(heroLamp);
 
-const heroGlow = new THREE.Sprite(new THREE.SpriteMaterial({
+const heroAura = new THREE.Sprite(new THREE.SpriteMaterial({
   map: world.haloTexture,
   color: 0x9fe9ff,
   transparent: true,
@@ -137,32 +139,32 @@ const heroGlow = new THREE.Sprite(new THREE.SpriteMaterial({
   blending: THREE.AdditiveBlending,
   opacity: 0.3,
 }));
-heroGlow.scale.set(2.5, 2.5, 1);
-heroGlow.visible = false;
-scene.add(heroGlow);
+heroAura.scale.set(2.5, 2.5, 1);
+heroAura.visible = false;
+scene.add(heroAura);
 
-function resize() {
+function onResize() {
   const width = window.innerWidth;
   const height = window.innerHeight;
   renderer.setSize(width, height, false);
   camera.aspect = width / height;
   camera.updateProjectionMatrix();
 }
-window.addEventListener('resize', resize);
-resize();
+window.addEventListener('resize', onResize);
+onResize();
 
-// ---- run lifecycle -------------------------------------------------------------------
+// ---- run lifecycle ---------------------------------------------------------------------
 
 function resetRun() {
   state.phase = 'play';
   state.frozen = false;
   state.elapsed = 0;
-  state.timeLeft = ROUND_SECONDS;
+  state.timeLeft = ROUND_LENGTH;
   state.placed = 0;
   state.flips = 0;
   state.collected = 0;
   state.selected = 0;
-  state.counts = { ...START_STOCK };
+  state.counts = { ...STARTING_STOCK };
   state.sinceMine = 0;
   state.sincePlace = 0;
   state.flipCooldown = 0;
@@ -174,18 +176,18 @@ function resetRun() {
 
   world.resetCrystals();
   effects.reset();
-  heroLight.visible = false;
-  heroGlow.visible = false;
+  heroLamp.visible = false;
+  heroAura.visible = false;
   player.respawn();
   player.avatar.visible = false;
-  held.visible = true;
-  heldCube.material.color.setHex(BLOCKS[HOTBAR[0]].top);
+  heldRig.visible = true;
+  heldBlock.material.color.setHex(BLOCKS[HOTBAR[0]].top);
   hud.setSelected(0);
   hud.showScreen('play');
   hud.hideLoading();
 }
 
-function startGame({ pointer = true } = {}) {
+function startRun({ pointer = true } = {}) {
   resetRun();
   audio.resume();
   audio.startAmbience();
@@ -194,17 +196,24 @@ function startGame({ pointer = true } = {}) {
   if (pointer) canvas.requestPointerLock?.();
 }
 
-function finish(kind, detail) {
-  if (state.phase !== 'play') return;
-  held.visible = false;
-  document.exitPointerLock?.();
+function scoreNow() {
+  return state.collected * 100 + state.placed * 5;
+}
 
-  const score = state.collected * 100 + state.placed * 5;
+function endRun(kind, detail) {
+  if (state.phase !== 'play') return;
+  heldRig.visible = false;
+  document.exitPointerLock?.();
 
   if (kind === 'win') {
     state.phase = 'win';
     player.avatar.visible = false;
-    hud.showWin({ timeLeft: state.timeLeft, built: state.placed, flips: state.flips, score });
+    hud.showWin({
+      timeLeft: state.timeLeft,
+      built: state.placed,
+      flips: state.flips,
+      score: scoreNow(),
+    });
     audio.win();
     return;
   }
@@ -216,17 +225,17 @@ function finish(kind, detail) {
     title: detail.title,
     reason: detail.reason,
     crystals: state.collected,
-    total: TOTAL_CRYSTALS,
+    total: CRYSTAL_TOTAL,
     built: state.placed,
     survived: state.elapsed,
-    score,
+    score: scoreNow(),
   });
   audio.fail();
 }
 
-// ---- input ---------------------------------------------------------------------------
+// ---- input -----------------------------------------------------------------------------
 
-const MOVE_KEYS = {
+const MOVE_BINDINGS = {
   KeyW: 'forward', ArrowUp: 'forward',
   KeyS: 'back', ArrowDown: 'back',
   KeyA: 'left', ArrowLeft: 'left',
@@ -234,18 +243,19 @@ const MOVE_KEYS = {
 };
 
 window.addEventListener('keydown', (event) => {
-  if (MOVE_KEYS[event.code]) {
-    input[MOVE_KEYS[event.code]] = true;
+  const move = MOVE_BINDINGS[event.code];
+  if (move) {
+    keys[move] = true;
     if (event.code.startsWith('Arrow')) event.preventDefault();
     return;
   }
   if (event.code === 'Space') {
-    input.jump = true;
+    keys.jump = true;
     if (state.phase === 'play') event.preventDefault();
     return;
   }
   if (event.code === 'ShiftLeft' || event.code === 'ShiftRight') {
-    input.sprint = true;
+    keys.sprint = true;
     return;
   }
   if (event.code === 'KeyM') {
@@ -258,24 +268,25 @@ window.addEventListener('keydown', (event) => {
     return;
   }
   if (event.code === 'KeyR' && state.phase !== 'title') {
-    startGame({ pointer: false });
+    startRun({ pointer: false });
     return;
   }
   if (event.code.startsWith('Digit')) {
-    const index = Number(event.code.slice(5)) - 1;
-    if (index >= 0 && index < HOTBAR.length) selectSlot(index);
+    const slot = Number(event.code.slice(5)) - 1;
+    if (slot >= 0 && slot < HOTBAR.length) chooseSlot(slot);
   }
 });
 
 window.addEventListener('keyup', (event) => {
-  if (MOVE_KEYS[event.code]) input[MOVE_KEYS[event.code]] = false;
-  if (event.code === 'Space') input.jump = false;
-  if (event.code === 'ShiftLeft' || event.code === 'ShiftRight') input.sprint = false;
+  const move = MOVE_BINDINGS[event.code];
+  if (move) keys[move] = false;
+  if (event.code === 'Space') keys.jump = false;
+  if (event.code === 'ShiftLeft' || event.code === 'ShiftRight') keys.sprint = false;
 });
 
-function selectSlot(index) {
+function chooseSlot(index) {
   state.selected = index;
-  heldCube.material.color.setHex(BLOCKS[HOTBAR[index]].top);
+  heldBlock.material.color.setHex(BLOCKS[HOTBAR[index]].top);
   hud.setSelected(index);
   audio.select();
 }
@@ -294,17 +305,17 @@ canvas.addEventListener('mousedown', (event) => {
     return;
   }
   if (event.button === 0) {
-    mouse.left = true;
-    mineBlock();
+    buttons.mine = true;
+    mineAtAim();
   } else if (event.button === 2) {
-    mouse.right = true;
-    placeBlock();
+    buttons.build = true;
+    placeAtAim();
   }
 });
 
 window.addEventListener('mouseup', (event) => {
-  if (event.button === 0) mouse.left = false;
-  if (event.button === 2) mouse.right = false;
+  if (event.button === 0) buttons.mine = false;
+  if (event.button === 2) buttons.build = false;
 });
 
 canvas.addEventListener('contextmenu', (event) => event.preventDefault());
@@ -313,36 +324,36 @@ document.addEventListener('pointerlockchange', () => {
   document.body.classList.toggle('locked', state.pointer);
 });
 
-document.getElementById('start-button').addEventListener('click', () => startGame());
-document.getElementById('retry-button').addEventListener('click', () => startGame());
-document.getElementById('again-button').addEventListener('click', () => startGame());
+document.getElementById('start-button').addEventListener('click', () => startRun());
+document.getElementById('retry-button').addEventListener('click', () => startRun());
+document.getElementById('again-button').addEventListener('click', () => startRun());
 
-// ---- actions -------------------------------------------------------------------------
+// ---- world actions ---------------------------------------------------------------------
 
-function flipGravity(auto) {
+function flipGravity(automatic) {
   if (state.flipCooldown > 0) {
-    if (!auto) hud.toast('The air is still settling.', 'warn');
+    if (!automatic) hud.toast('The air is still settling.', 'warn');
     return;
   }
 
   state.flipCooldown = 0.9;
   state.flipSpin = 1;
-  state.shake = auto ? 0.9 : 0.5;
+  state.shake = automatic ? 0.9 : 0.5;
   player.flip();
   state.flips += 1;
 
   const eye = player.eye;
   effects.flipBurst(eye.x, eye.y, eye.z, player.up);
   audio.flip();
-  hud.flash(auto ? 'THE EDGE LETS GO — FALLING UP' : 'GRAVITY INVERTED — FALLING UP');
+  hud.flash(automatic ? 'THE EDGE LETS GO — FALLING UP' : 'GRAVITY INVERTED — FALLING UP');
 }
 
-function aim() {
-  return world.raycast(camera.position, player.lookDirection, REACH);
+function rayTarget() {
+  return world.raycast(camera.position, player.lookDirection, BUILD_REACH);
 }
 
-function mineBlock() {
-  const hit = aim();
+function mineAtAim() {
+  const hit = rayTarget();
   if (!hit) return;
   if (hit.id === WATER) {
     hud.toast('Sunwater slips through your hands.', 'warn');
@@ -358,8 +369,8 @@ function mineBlock() {
   hud.toast(`+1 ${blockName(hit.id)}`, 'gain');
 }
 
-function placeBlock() {
-  const hit = aim();
+function placeAtAim() {
+  const hit = rayTarget();
   if (!hit) return;
 
   const id = HOTBAR[state.selected];
@@ -393,7 +404,7 @@ function placeBlock() {
   audio.place();
 }
 
-function collectNearby() {
+function gatherCrystals() {
   const cx = player.pos.x;
   const cy = player.pos.y + PLAYER_HEIGHT / 2;
   const cz = player.pos.z;
@@ -409,14 +420,14 @@ function collectNearby() {
     state.collected += 1;
     effects.crystalBurst(crystal.node.position.x, crystal.node.position.y, crystal.node.position.z);
     audio.crystal(state.collected - 1);
-    hud.toast(`Sky crystal ${state.collected}/${TOTAL_CRYSTALS}`, 'gain');
-    if (state.collected >= TOTAL_CRYSTALS) finish('win', null);
+    hud.toast(`Sky crystal ${state.collected}/${CRYSTAL_TOTAL}`, 'gain');
+    if (state.collected >= CRYSTAL_TOTAL) endRun('win', null);
   }
 }
 
-// ---- camera --------------------------------------------------------------------------
+// ---- camera ----------------------------------------------------------------------------
 
-function updateCamera(dt) {
+function frameCamera(dt) {
   if (state.cine) {
     const { position, look, fov = 74, roll = 0 } = state.cine;
     camera.position.set(position[0], position[1], position[2]);
@@ -432,44 +443,44 @@ function updateCamera(dt) {
 
   const eye = player.eye;
   const bob = player.onGround ? Math.sin(player.bob * 1.9) * 0.03 : 0;
-  const targetRoll = player.up === 1 ? 0 : Math.PI;
-  state.roll = damp(state.roll, targetRoll, 8.5, dt);
+  const wantedRoll = player.up === 1 ? 0 : Math.PI;
+  state.roll = damp(state.roll, wantedRoll, 8.5, dt);
   state.shake = Math.max(0, state.shake - dt * 2.6);
 
-  const shake = state.shake * 0.035;
+  const wobble = state.shake * 0.035;
   camera.position.set(
-    eye.x + Math.sin(state.elapsed * 41) * shake,
-    eye.y + bob + Math.cos(state.elapsed * 37) * shake,
+    eye.x + Math.sin(state.elapsed * 41) * wobble,
+    eye.y + bob + Math.cos(state.elapsed * 37) * wobble,
     eye.z,
   );
   camera.up.set(0, 1, 0);
 
-  const direction = player.lookDirection;
-  camera.lookAt(eye.x + direction.x, eye.y + direction.y, eye.z + direction.z);
-  camera.rotateZ(state.roll + Math.sin(state.elapsed * 33) * shake);
+  const forward = player.lookDirection;
+  camera.lookAt(eye.x + forward.x, eye.y + forward.y, eye.z + forward.z);
+  camera.rotateZ(state.roll + Math.sin(state.elapsed * 33) * wobble);
 
-  const targetFov = player.inWater ? 70 : 74 + state.flipSpin * 9;
-  if (Math.abs(camera.fov - targetFov) > 0.01) {
-    camera.fov = damp(camera.fov, targetFov, 6, dt);
+  const wantedFov = player.inWater ? 70 : 74 + state.flipSpin * 9;
+  if (Math.abs(camera.fov - wantedFov) > 0.01) {
+    camera.fov = damp(camera.fov, wantedFov, 6, dt);
     camera.updateProjectionMatrix();
   }
 }
 
-function updateAim() {
+function updateAimOutline() {
   if (state.phase !== 'play' || state.frozen) {
-    highlight.visible = false;
+    aimOutline.visible = false;
     return;
   }
-  const hit = aim();
-  if (hit) {
-    highlight.visible = true;
-    highlight.position.set(hit.x + 0.5, hit.y + 0.5, hit.z + 0.5);
-  } else {
-    highlight.visible = false;
+  const hit = rayTarget();
+  if (!hit) {
+    aimOutline.visible = false;
+    return;
   }
+  aimOutline.visible = true;
+  aimOutline.position.set(hit.x + 0.5, hit.y + 0.5, hit.z + 0.5);
 }
 
-function nearestCrystal() {
+function crystalCompass() {
   return world.nearestCrystal(
     player.pos.x,
     player.pos.y + PLAYER_HEIGHT / 2,
@@ -477,74 +488,111 @@ function nearestCrystal() {
   );
 }
 
-function hudState(dt) {
+function hudSnapshot(dt) {
   return {
     crystals: state.collected,
-    total: TOTAL_CRYSTALS,
+    total: CRYSTAL_TOTAL,
     timeLeft: state.timeLeft,
     placed: state.placed,
     flips: state.flips,
-    score: state.collected * 100 + state.placed * 5,
+    score: scoreNow(),
     up: player.up,
     selected: state.selected,
     counts: state.counts,
-    nearest: nearestCrystal(),
-    aiming: highlight.visible,
+    nearest: crystalCompass(),
+    aiming: aimOutline.visible,
     yaw: player.yaw,
     phase: sky.phase,
     dt,
   };
 }
 
-// ---- screenshot staging --------------------------------------------------------------
+// ---- still staging ---------------------------------------------------------------------
+//
+// Each still gets its own little set: the quarry is carved for the mining frame, the
+// shards are calmed so their glows never clip to white, and the flip frame is posed with
+// the wanderer climbing a column of shockwaves. Title and bridge keep their round-3 look.
 
-function lightHero(camPos) {
+function lightTheHero(cameraPos, power = 0) {
   const p = player.pos;
-  const dx = camPos[0] - p.x;
-  const dy = camPos[1] - (p.y + 1);
-  const dz = camPos[2] - p.z;
-  const len = Math.hypot(dx, dy, dz) || 1;
-  heroLight.position.set(p.x + (dx / len) * 3.6, p.y + 1 + (dy / len) * 3.6, p.z + (dz / len) * 3.6);
-  heroLight.visible = true;
-  heroGlow.position.set(p.x, p.y + 0.9, p.z);
-  heroGlow.visible = true;
+  const dx = cameraPos[0] - p.x;
+  const dy = cameraPos[1] - (p.y + 1);
+  const dz = cameraPos[2] - p.z;
+  const span = Math.hypot(dx, dy, dz) || 1;
+
+  heroLamp.position.set(
+    p.x + (dx / span) * 3.6,
+    p.y + 1 + (dy / span) * 3.6,
+    p.z + (dz / span) * 3.6,
+  );
+  heroLamp.intensity = power;
+  heroLamp.visible = true;
+
+  heroAura.position.set(p.x, p.y + 0.9, p.z);
+  heroAura.visible = true;
 }
 
-/** A crystal made louder for the stills: a brighter halo and a long pillar of light. */
-function beacon(crystal, strength = 5, downward = false) {
-  if (!crystal) return;
-  crystal.beamBoost = strength;
-  crystal.beam.position.y = downward ? -11 : 11;
-  crystal.halo.scale.set(5.2, 5.2, 1);
+/** Cool every shard that is still hanging in the scene, keeping its light pillar. */
+function calmAllShards() {
+  for (const crystal of world.crystals) {
+    if (!crystal.collected) sky.calmShard(crystal, { halo: 2.3, tint: 0x7fc4d8, beam: 1.5 });
+  }
 }
 
+/**
+ * A stepped quarry cut into the mossgrove in front of the camera.
+ *
+ * Layer one is a wide shallow bowl, layer two a smaller shelf inside it, and
+ * layer three a narrow sump. Emberlode is bedded into the far cut face and the
+ * sump lip — the red blocks the camera is aimed at — with a few skyglass
+ * accents around the rim.
+ */
 function carveQuarry() {
   const top = world.surfaceTopAt(18, 7) ?? 6;
-  // A shallow stepped quarry in the mossgrove, with ember and skyglass in the cut faces.
-  for (let x = 15; x <= 20; x += 1) {
-    for (let z = 4; z <= 9; z += 1) world.set(x, top, z, AIR);
-  }
-  for (let x = 16; x <= 19; x += 1) {
-    for (let z = 5; z <= 8; z += 1) world.set(x, top - 1, z, AIR);
-  }
-  world.set(15, top - 1, 5, 2);
-  world.set(17, top - 1, 5, 4);
-  world.set(20, top - 1, 7, 4);
-  world.set(18, top - 2, 6, 5);
-  world.set(14, top, 7, 5);
-  world.set(15, top, 6, 1);
+  const cut = (id, fromX, toX, fromZ, toZ, y) => {
+    for (let x = fromX; x <= toX; x += 1) {
+      for (let z = fromZ; z <= toZ; z += 1) world.set(x, y, z, id);
+    }
+  };
+
+  cut(AIR, 15, 20, 4, 9, top);
+  cut(AIR, 16, 19, 5, 8, top - 1);
+  cut(AIR, 17, 18, 6, 7, top - 2);
+  // Clear the near rim too, so no block face sits against the camera lens.
+  cut(AIR, 15, 20, 10, 12, top);
+
+  // Emberlode in the exposed faces and the sump.
+  world.set(16, top - 1, 5, 4);
+  world.set(17, top - 2, 6, 4);
+  world.set(18, top - 2, 7, 4);
+  world.set(19, top - 1, 8, 4);
+  world.set(20, top - 1, 5, 4);
+
+  // Skyglass and clay trim on the rim, so the cut reads as worked ground.
+  world.set(14, top, 6, 5);
+  world.set(15, top, 5, 2);
+  world.set(20, top, 9, 5);
+  world.set(14, top, 9, 3);
+
   return top;
 }
 
-function stageShot() {
-  if (!shot) return;
+function resetWorldForStill() {
+  world.resetCrystals();
+  effects.reset();
+  heroLamp.visible = false;
+  heroAura.visible = false;
+}
+
+function stageStill() {
+  if (!still) return;
 
   hud.hideLoading();
   document.body.classList.add('shot');
   state.frozen = true;
   state.readyFrames = 0;
 
-  if (shot === 'title') {
+  if (still === 'title') {
     state.phase = 'title';
     hud.showScreen('title');
     sky.setPhase(0.4);
@@ -557,144 +605,178 @@ function stageShot() {
   state.readyFrames = 0;
   hud.showScreen('play');
 
-  if (shot === 'mining') {
-    sky.setPhase(0.44);
-    state.timeLeft = 421;
-    state.collected = 4;
-    state.placed = 23;
-    state.flips = 1;
-    state.counts = { 1: 12, 2: 6, 3: 9, 4: 3, 5: 7, 6: 4, 7: 3, 8: 8 };
-    state.selected = 3;
-    hud.setSelected(3);
-    heldCube.material.color.setHex(BLOCKS[4].top);
-
-    const top = carveQuarry();
-    player.pos.set(18.5, top + 1.02, 2.5);
-    player.vel.set(0, 0, 0);
-    player.up = 1;
-    player.yaw = 3.06;
-    player.pitch = -0.3;
-    player.onGround = true;
-    player.syncAvatar();
-    player.avatar.visible = false;
-    held.visible = true;
-
-    [0, 1, 3, 5].forEach((index) => world.collectCrystal(world.crystals[index]));
-    world.flushDirty(600);
-    highlight.visible = true;
-    highlight.position.set(17.5, top - 0.5, 5.5);
-    effects.blockBreak(17, top - 1, 5, 0x7d3524);
-    hud.toast('+1 Emberlode', 'gain');
-    camera.fov = 70;
-    camera.updateProjectionMatrix();
+  if (still === 'mining') {
+    stageMining();
     return;
   }
-
-  if (shot === 'flip') {
-    sky.setPhase(0.47);
-    state.timeLeft = 286;
-    state.collected = 7;
-    state.placed = 41;
-    state.flips = 3;
-    state.counts = { 1: 6, 2: 3, 3: 7, 4: 1, 5: 6, 6: 3, 7: 2, 8: 7 };
-    state.selected = 5;
-    hud.setSelected(5);
-    heldCube.material.color.setHex(BLOCKS[6].top);
-    [0, 1, 2, 3, 5, 7, 9].forEach((index) => world.collectCrystal(world.crystals[index]));
-
-    player.pos.set(24, 26, 10);
-    player.vel.set(0, -3.4, 0);
-    player.up = -1;
-    player.yaw = 2.5;
-    player.pitch = 0.15;
-    player.onGround = false;
-    player.syncAvatar();
-    player.avatar.visible = true;
-    held.visible = false;
-
-    beacon(world.crystals[6], 6, true);
-    beacon(world.crystals[10], 5, true);
-    beacon(world.crystals[4], 3.5);
-    world.flushDirty(600);
-    state.roll = Math.PI;
-    // Rings the wanderer has already climbed through, plus the burst at their feet.
-    for (let i = 1; i <= 5; i += 1) {
-      effects.flipBurst(player.pos.x - i * 0.5, player.pos.y - 2 - i * 5.2, player.pos.z - i * 0.4, -1, 0.55);
-    }
-    state.cine = {
-      position: [40, 18, 38],
-      look: [8, 33, 2],
-      fov: 76,
-      roll: 0.06,
-    };
-    lightHero(state.cine.position);
-    hud.flash('GRAVITY INVERTED — FALLING UP');
-    document.getElementById('flash').classList.add('flare');
+  if (still === 'flip') {
+    stageFlip();
     return;
   }
-
-  if (shot === 'bridge') {
-    sky.setPhase(0.53);
-    state.timeLeft = 96;
-    state.collected = 11;
-    state.placed = 99;
-    state.flips = 5;
-    state.counts = { 1: 2, 2: 0, 3: 4, 4: 0, 5: 3, 6: 1, 7: 0, 8: 2 };
-    state.selected = 4;
-    hud.setSelected(4);
-    heldCube.material.color.setHex(BLOCKS[5].top);
-
-    // A two-wide skyglass stair the wanderer laid from the low isle's rim up across the void to
-    // the far shard hanging under the mirror isle.
-    const from = { x: 22, y: 8, z: 9 };
-    const to = { x: -7, y: 47, z: -11 };
-    const steps = to.y - from.y;
-    for (let i = 0; i <= steps; i += 1) {
-      const t = i / steps;
-      const x = Math.round(from.x + (to.x - from.x) * t);
-      const z = Math.round(from.z + (to.z - from.z) * t);
-      const y = from.y + i;
-      world.set(x, y, z, i % 4 === 0 ? 6 : 5);
-      world.set(x, y, z + 1, i % 4 === 0 ? 5 : 6);
-      if (i % 4 === 0) world.set(x, y + 1, z + 1, i % 8 === 0 ? 4 : 8);
-      if (i % 7 === 0) world.set(x, y - 1, z, 3);
-      if (i % 9 === 4) world.set(x + 1, y, z + 1, 4);
-    }
-    world.lamp(to.x, to.y + 2, to.z + 1, 0xffe0a0, 1.25);
-
-    const stand = 30;
-    const sx = Math.round(from.x + (to.x - from.x) * (stand / steps));
-    const sz = Math.round(from.z + (to.z - from.z) * (stand / steps));
-    player.pos.set(sx + 0.5, from.y + stand + 1.02, sz + 0.5);
-    player.vel.set(0, 0, 0);
-    player.up = 1;
-    player.yaw = 0.94;
-    player.pitch = 0.22;
-    player.onGround = true;
-    player.syncAvatar();
-    player.avatar.visible = true;
-    held.visible = false;
-
-    world.crystals.forEach((crystal, index) => {
-      if (index !== 9) world.collectCrystal(crystal);
-    });
-    beacon(world.crystals[9], 7, true);
-    world.flushDirty(900);
-    state.cine = {
-      position: [2, 30, 30],
-      look: [-2, 38, -8],
-      fov: 78,
-      roll: 0,
-    };
-    lightHero(state.cine.position);
-    hud.toast('The last shard, one step above.', 'gain');
+  if (still === 'bridge') {
+    stageBridge();
   }
 }
 
-// ---- frame loop ----------------------------------------------------------------------
+/** Standing on the near rim of the quarry, looking down its cut faces. */
+function stageMining() {
+  sky.setPhase(0.44);
+  state.timeLeft = 421;
+  state.collected = 4;
+  state.placed = 23;
+  state.flips = 1;
+  state.counts = { 1: 12, 2: 6, 3: 9, 4: 3, 5: 7, 6: 4, 7: 3, 8: 8 };
+  state.selected = 3;
+  hud.setSelected(3);
+  heldBlock.material.color.setHex(BLOCKS[4].top);
+
+  const top = carveQuarry();
+  player.pos.set(18.4, top + 1.02, 13.6);
+  player.vel.set(0, 0, 0);
+  player.up = 1;
+  player.yaw = 0.06;
+  player.pitch = -0.32;
+  player.onGround = true;
+  player.syncAvatar();
+  player.avatar.visible = false;
+  heldRig.visible = true;
+
+  // Clear the crystals that would sit between the camera and the quarry.
+  [0, 1, 2, 4].forEach((index) => world.collectCrystal(world.crystals[index]));
+  calmAllShards();
+  world.flushDirty(600);
+
+  // Aim at the emberlode bedded in the far face.
+  aimOutline.visible = true;
+  aimOutline.position.set(17.5, top - 1.5, 5.5);
+  effects.blockBreak(17, top - 1, 5, 0x7d3524);
+  hud.toast('+1 Emberlode', 'gain');
+
+  camera.up.set(0, 1, 0);
+  camera.fov = 68;
+  camera.updateProjectionMatrix();
+}
+
+/**
+ * The money shot: mid-flip above the low isle, the wanderer climbing a column
+ * of shockwaves with the mirror isle behind. The camera sits close and low so
+ * both the figure and the vortex stay large and centred.
+ */
+function stageFlip() {
+  sky.setPhase(0.47);
+  state.timeLeft = 286;
+  state.collected = 7;
+  state.placed = 41;
+  state.flips = 3;
+  state.counts = { 1: 6, 2: 3, 3: 7, 4: 1, 5: 6, 6: 3, 7: 2, 8: 7 };
+  state.selected = 5;
+  hud.setSelected(5);
+  heldBlock.material.color.setHex(BLOCKS[6].top);
+  [0, 1, 2, 3, 5, 7, 9].forEach((index) => world.collectCrystal(world.crystals[index]));
+
+  player.pos.set(-19, 34, 9);
+  player.vel.set(0, 4.2, 0);
+  player.up = -1;
+  player.yaw = 0.7;
+  player.pitch = 0.15;
+  player.onGround = false;
+  player.syncAvatar();
+  player.avatar.visible = true;
+  heldRig.visible = false;
+
+  // Three shards stay lit as depth markers; calmed so none of them blooms white.
+  sky.calmShard(world.crystals[6], { halo: 2.8, tint: 0x8fd2e4, beam: 2.4, up: -11 });
+  sky.calmShard(world.crystals[10], { halo: 2.6, tint: 0x8fd2e4, beam: 2.0, up: -11 });
+  sky.calmShard(world.crystals[4], { halo: 2.4, tint: 0x8fd2e4, beam: 1.8 });
+  world.flushDirty(600);
+
+  state.roll = Math.PI;
+
+  // A tight column: the newest burst at the feet, four older ones stepping down
+  // toward the isle. Small scales keep each ring inside the frame.
+  effects.flipBurst(player.pos.x, 31.2, player.pos.z, -1, 0.85);
+  for (let step = 1; step <= 4; step += 1) {
+    effects.flipBurst(
+      player.pos.x - step * 0.25,
+      31.2 - step * 1.9,
+      player.pos.z - step * 0.2,
+      -1,
+      0.34,
+    );
+  }
+
+  state.cine = {
+    position: [-27.5, 26.0, 20.5],
+    look: [-19, 33.4, 9],
+    fov: 62,
+    roll: 0.05,
+  };
+  lightTheHero(state.cine.position, 9);
+  hud.flash('GRAVITY INVERTED — FALLING UP');
+  document.getElementById('flash').classList.add('flare');
+}
+
+/** The skyglass stair from the low isle rim toward the last shard. */
+function stageBridge() {
+  sky.setPhase(0.53);
+  state.timeLeft = 96;
+  state.collected = 11;
+  state.placed = 99;
+  state.flips = 5;
+  state.counts = { 1: 2, 2: 0, 3: 4, 4: 0, 5: 3, 6: 1, 7: 0, 8: 2 };
+  state.selected = 4;
+  hud.setSelected(4);
+  heldBlock.material.color.setHex(BLOCKS[5].top);
+
+  const from = { x: 22, y: 8, z: 9 };
+  const to = { x: -7, y: 47, z: -11 };
+  const steps = to.y - from.y;
+  for (let i = 0; i <= steps; i += 1) {
+    const t = i / steps;
+    const x = Math.round(from.x + (to.x - from.x) * t);
+    const z = Math.round(from.z + (to.z - from.z) * t);
+    const y = from.y + i;
+    world.set(x, y, z, i % 4 === 0 ? 6 : 5);
+    world.set(x, y, z + 1, i % 4 === 0 ? 5 : 6);
+    if (i % 4 === 0) world.set(x, y + 1, z + 1, i % 8 === 0 ? 4 : 8);
+    if (i % 7 === 0) world.set(x, y - 1, z, 3);
+    if (i % 9 === 4) world.set(x + 1, y, z + 1, 4);
+  }
+  world.lamp(to.x, to.y + 2, to.z + 1, 0xffe0a0, 1.25);
+
+  const stand = 30;
+  const sx = Math.round(from.x + (to.x - from.x) * (stand / steps));
+  const sz = Math.round(from.z + (to.z - from.z) * (stand / steps));
+  player.pos.set(sx + 0.5, from.y + stand + 1.02, sz + 0.5);
+  player.vel.set(0, 0, 0);
+  player.up = 1;
+  player.yaw = 0.94;
+  player.pitch = 0.22;
+  player.onGround = true;
+  player.syncAvatar();
+  player.avatar.visible = true;
+  heldRig.visible = false;
+
+  world.crystals.forEach((crystal, index) => {
+    if (index !== 9) world.collectCrystal(crystal);
+  });
+  sky.calmShard(world.crystals[9], { halo: 5.2, tint: 0xbdf6ff, beam: 7, up: -11 });
+  world.flushDirty(900);
+
+  state.cine = {
+    position: [2, 30, 30],
+    look: [-2, 38, -8],
+    fov: 78,
+    roll: 0,
+  };
+  lightTheHero(state.cine.position);
+  hud.toast('The last shard, one step above.', 'gain');
+}
+
+// ---- frame loop ------------------------------------------------------------------------
 
 const clock = new THREE.Clock();
-const orbitTarget = new THREE.Vector3();
+const orbitFocus = new THREE.Vector3();
 
 function orbitTitle(dt) {
   state.elapsed += dt;
@@ -706,9 +788,9 @@ function orbitTitle(dt) {
     Math.sin(t * 0.07 + 0.6) * radius,
   );
   camera.up.set(0, 1, 0);
-  orbitTarget.set(0, 28, 0);
-  camera.lookAt(orbitTarget);
-  // Turn the camera left of the isles so they sit in the open right of the title card.
+  orbitFocus.set(0, 28, 0);
+  camera.lookAt(orbitFocus);
+  // Swing the isles to the open right of the title card.
   camera.rotateY(0.42);
   camera.rotateZ(Math.sin(t * 0.05) * 0.03);
   if (camera.fov !== 58) {
@@ -719,14 +801,14 @@ function orbitTitle(dt) {
 
 function tick() {
   const dt = Math.min(clock.getDelta(), 0.05);
-  const simDt = shot ? 1 / 60 : dt;
+  const simDt = still ? 1 / 60 : dt;
   state.frame += 1;
-  if (shot) window.__frameCount = state.frame;
+  if (still) window.__frameCount = state.frame;
 
-  heldCube.rotation.y += simDt * 0.6;
-  held.position.y = -0.4 + Math.sin(state.elapsed * 2.1) * 0.012;
-  held.visible = state.frozen
-    ? shot === 'mining'
+  heldBlock.rotation.y += simDt * 0.6;
+  heldRig.position.y = -0.4 + Math.sin(state.elapsed * 2.1) * 0.012;
+  heldRig.visible = state.frozen
+    ? still === 'mining'
     : state.phase === 'play' && player.up === 1;
 
   if (state.phase === 'title') {
@@ -736,7 +818,7 @@ function tick() {
     sky.update(simDt, camera.position);
     renderer.render(scene, camera);
     if (state.frame > 6) hud.hideLoading();
-    if (shot) {
+    if (still) {
       state.readyFrames += 1;
       if (state.readyFrames === 22) window.__shotReady = true;
     }
@@ -745,12 +827,12 @@ function tick() {
 
   if (state.frozen) {
     state.elapsed += simDt;
-    updateCamera(simDt);
+    frameCamera(simDt);
     world.updateCrystals(state.elapsed);
     effects.update(simDt);
     sky.update(simDt, camera.position);
     world.flushDirty(64);
-    hud.update(hudState(simDt));
+    hud.update(hudSnapshot(simDt));
     hud.drawMinimap(world, player, world.crystals, simDt);
     renderer.render(scene, camera);
     state.readyFrames += 1;
@@ -759,7 +841,7 @@ function tick() {
   }
 
   if (state.phase === 'play') {
-    player.step(simDt, input);
+    player.step(simDt, keys);
 
     if (state.flipCooldown > 0) state.flipCooldown = Math.max(0, state.flipCooldown - simDt);
     state.flipSpin = Math.max(0, state.flipSpin - simDt * 1.6);
@@ -768,37 +850,37 @@ function tick() {
     state.sinceMine += simDt;
     state.sincePlace += simDt;
 
-    if (mouse.left && state.sinceMine > 0.17) mineBlock();
-    if (mouse.right && state.sincePlace > 0.19) placeBlock();
+    if (buttons.mine && state.sinceMine > 0.17) mineAtAim();
+    if (buttons.build && state.sincePlace > 0.19) placeAtAim();
 
-    collectNearby();
+    gatherCrystals();
 
     if (player.onGround && player.stride - state.stepMark > 2.1) {
       state.stepMark = player.stride;
       if (Math.hypot(player.vel.x, player.vel.z) > 1.5) audio.step();
     }
 
-    // The twist: fall off the low isle and the void throws you up instead of swallowing you.
-    if (player.up === 1 && player.pos.y < VOID_LOW && player.vel.y < 0) {
+    // The twist: fall off the low isle and the void throws you up instead.
+    if (player.up === 1 && player.pos.y < VOID_FLOOR && player.vel.y < 0) {
       flipGravity(true);
       hud.toast('You fell up. The mirror is reaching for you.', 'info');
     }
 
     if (state.timeLeft <= 0) {
       state.timeLeft = 0;
-      finish('fail', {
+      endRun('fail', {
         kicker: 'TIME',
         title: 'THE ISLES DRIFTED APART',
         reason: 'Ten minutes gone. The two isles let go of each other and the crystals scatter into the dark.',
       });
-    } else if (player.up === -1 && player.pos.y > VOID_HIGH) {
-      finish('fail', {
+    } else if (player.up === -1 && player.pos.y > VOID_CEILING) {
+      endRun('fail', {
         kicker: 'THE VOID ABOVE',
         title: 'LOST TO THE OPEN SKY',
         reason: 'You rose past the mirror isle with nothing above to catch you. Press F next time.',
       });
     } else if (Math.hypot(player.pos.x, player.pos.z) > 96) {
-      finish('fail', {
+      endRun('fail', {
         kicker: 'THE DRIFT',
         title: 'CARRIED PAST THE ISLES',
         reason: 'The wind took you beyond both isles. There is nothing out here but cloud.',
@@ -806,18 +888,18 @@ function tick() {
     }
   }
 
-  updateCamera(simDt);
+  frameCamera(simDt);
   world.flushDirty(6);
   world.updateCrystals(state.elapsed);
   effects.update(simDt);
   sky.update(simDt, camera.position);
-  updateAim();
+  updateAimOutline();
 
   if (state.phase === 'play') {
     state.sinceHud += simDt;
     if (state.sinceHud > 0.08) {
       state.sinceHud = 0;
-      hud.update(hudState(0.08));
+      hud.update(hudSnapshot(0.08));
       hud.drawMinimap(world, player, world.crystals, 0.08);
     }
     audio.setAirborne(!player.onGround, simDt);
@@ -826,7 +908,7 @@ function tick() {
   renderer.render(scene, camera);
 }
 
-stageShot();
-hud.showScreen(shot && shot !== 'title' ? 'play' : 'title');
-if (shot) window.__stage = { state, player, camera, world, effects, sky, hud, scene, renderer };
+stageStill();
+hud.showScreen(still && still !== 'title' ? 'play' : 'title');
+if (still) window.__stage = { state, player, camera, world, effects, sky, hud, scene, renderer };
 renderer.setAnimationLoop(tick);

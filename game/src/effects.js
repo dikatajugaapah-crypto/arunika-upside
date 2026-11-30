@@ -1,132 +1,146 @@
-// Particles, shockwaves and airborne motes.
+// Sparks, debris, motes — and the vortex that sells the gravity flip.
 //
-// Two pools do the work: additive sparks for light and magic, square debris for broken blocks.
-// A handful of expanding rings sell the gravity flip. A slow field of motes keeps the gap between
-// the isles alive. Every random value comes from one seeded generator, so staged stills repeat.
+// Two fixed pools keep the draw calls flat: an additive spark pool for light
+// and magic, and a normal-blended debris pool for the square chips thrown off
+// broken blocks. Expanding torus rings finish the job. Everything random comes
+// from one seeded generator so a staged still is byte-for-byte repeatable.
+//
+// The flip burst is the money effect. It throws a dense two-tone helical vortex
+// upward (downward when gravity points up), adds a bright core, and fires four
+// concentric rings — the outermost rotating faster than the rest — so the
+// moment reads as a shockwave even at thumbnail size.
 
 import * as THREE from 'three';
 import { mulberry32 } from './random.js';
 
-const SPARKS = 760;
-const DEBRIS = 460;
-const RINGS = 10;
+const SPARK_CAPACITY = 900;
+const DEBRIS_CAPACITY = 480;
+const RING_CAPACITY = 12;
+const MOTE_COUNT = 320;
 
-const POINT_VERT = /* glsl */ `
+const POINT_VERTEX = /* glsl */ `
   attribute float aSize;
   attribute float aAlpha;
-  varying vec3 vTint;
+  varying vec3 vColor;
   varying float vAlpha;
+
   void main() {
-    vTint = color;
+    vColor = color;
     vAlpha = aAlpha;
-    vec4 mv = modelViewMatrix * vec4(position, 1.0);
-    gl_PointSize = aSize * (330.0 / max(1.0, -mv.z));
-    gl_Position = projectionMatrix * mv;
+    vec4 view = modelViewMatrix * vec4(position, 1.0);
+    gl_PointSize = aSize * (330.0 / max(1.0, -view.z));
+    gl_Position = projectionMatrix * view;
   }
 `;
 
-const ROUND_FRAG = /* glsl */ `
-  varying vec3 vTint;
+const SOFT_POINT = /* glsl */ `
+  varying vec3 vColor;
   varying float vAlpha;
+
   void main() {
-    vec2 d = gl_PointCoord - vec2(0.5);
-    float a = smoothstep(0.5, 0.03, length(d)) * vAlpha;
-    if (a < 0.012) discard;
-    gl_FragColor = vec4(vTint, a);
+    vec2 offset = gl_PointCoord - vec2(0.5);
+    float disc = smoothstep(0.5, 0.03, length(offset));
+    float alpha = disc * vAlpha;
+    if (alpha < 0.012) discard;
+    gl_FragColor = vec4(vColor, alpha);
   }
 `;
 
-const SQUARE_FRAG = /* glsl */ `
-  varying vec3 vTint;
+const SQUARE_POINT = /* glsl */ `
+  varying vec3 vColor;
   varying float vAlpha;
+
   void main() {
-    vec2 p = gl_PointCoord - vec2(0.5);
-    float a = smoothstep(0.5, 0.34, max(abs(p.x), abs(p.y))) * vAlpha;
-    if (a < 0.012) discard;
-    gl_FragColor = vec4(vTint, a);
+    vec2 offset = gl_PointCoord - vec2(0.5);
+    float box = max(abs(offset.x), abs(offset.y));
+    float alpha = smoothstep(0.5, 0.34, box) * vAlpha;
+    if (alpha < 0.012) discard;
+    gl_FragColor = vec4(vColor, alpha);
   }
 `;
 
-class Pool {
-  constructor(scene, capacity, blending, fragment) {
+class ParticlePool {
+  constructor(scene, capacity, blending, fragmentShader, name) {
     this.capacity = capacity;
     this.cursor = 0;
-    this.particles = new Array(capacity).fill(null);
+    this.slots = new Array(capacity).fill(null);
 
-    this.positions = new Float32Array(capacity * 3);
-    this.colors = new Float32Array(capacity * 3);
-    this.sizes = new Float32Array(capacity);
-    this.alphas = new Float32Array(capacity);
+    this.positionArray = new Float32Array(capacity * 3);
+    this.colorArray = new Float32Array(capacity * 3);
+    this.sizeArray = new Float32Array(capacity);
+    this.alphaArray = new Float32Array(capacity);
 
-    const geometry = new THREE.BufferGeometry();
-    const dynamic = (array, size) => new THREE.BufferAttribute(array, size).setUsage(THREE.DynamicDrawUsage);
-    geometry.setAttribute('position', dynamic(this.positions, 3));
-    geometry.setAttribute('color', dynamic(this.colors, 3));
-    geometry.setAttribute('aSize', dynamic(this.sizes, 1));
-    geometry.setAttribute('aAlpha', dynamic(this.alphas, 1));
+    this.geometry = new THREE.BufferGeometry();
+    const attach = (array, width) =>
+      new THREE.BufferAttribute(array, width).setUsage(THREE.DynamicDrawUsage);
+    this.geometry.setAttribute('position', attach(this.positionArray, 3));
+    this.geometry.setAttribute('color', attach(this.colorArray, 3));
+    this.geometry.setAttribute('aSize', attach(this.sizeArray, 1));
+    this.geometry.setAttribute('aAlpha', attach(this.alphaArray, 1));
 
     this.material = new THREE.ShaderMaterial({
       vertexColors: true,
       transparent: true,
       depthWrite: false,
       blending,
-      vertexShader: POINT_VERT,
-      fragmentShader: fragment,
+      vertexShader: POINT_VERTEX,
+      fragmentShader,
     });
 
-    this.points = new THREE.Points(geometry, this.material);
+    this.points = new THREE.Points(this.geometry, this.material);
+    this.points.name = name;
     this.points.frustumCulled = false;
-    this.points.name = 'particle-pool';
     scene.add(this.points);
-    this.geometry = geometry;
   }
 
-  add(particle) {
-    this.particles[this.cursor] = particle;
+  push(particle) {
+    this.slots[this.cursor] = particle;
     this.cursor = (this.cursor + 1) % this.capacity;
   }
 
-  clear() {
-    this.particles = new Array(this.capacity).fill(null);
-    this.alphas.fill(0);
-    this.sizes.fill(0);
+  wipe() {
+    this.slots.fill(null);
+    this.alphaArray.fill(0);
+    this.sizeArray.fill(0);
   }
 
-  update(dt) {
-    for (let i = 0; i < this.capacity; i += 1) {
-      const p = this.particles[i];
+  step(dt) {
+    const { slots, positionArray, colorArray, sizeArray, alphaArray, capacity } = this;
+
+    for (let i = 0; i < capacity; i += 1) {
+      const p = slots[i];
       if (!p) {
-        this.alphas[i] = 0;
-        this.sizes[i] = 0;
+        alphaArray[i] = 0;
+        sizeArray[i] = 0;
         continue;
       }
 
       p.life -= dt;
       if (p.life <= 0) {
-        this.particles[i] = null;
-        this.alphas[i] = 0;
-        this.sizes[i] = 0;
+        slots[i] = null;
+        alphaArray[i] = 0;
+        sizeArray[i] = 0;
         continue;
       }
 
       p.vy -= p.gravity * dt;
       const drag = Math.exp(-p.drag * dt);
       p.vx *= drag;
-      p.vy *= drag;
       p.vz *= drag;
+      p.vy *= drag;
       p.x += p.vx * dt;
       p.y += p.vy * dt;
       p.z += p.vz * dt;
 
-      const fade = p.life / p.maxLife;
-      this.positions[i * 3] = p.x;
-      this.positions[i * 3 + 1] = p.y;
-      this.positions[i * 3 + 2] = p.z;
-      this.colors[i * 3] = p.r;
-      this.colors[i * 3 + 1] = p.g;
-      this.colors[i * 3 + 2] = p.b;
-      this.sizes[i] = p.size * (0.4 + 0.6 * fade);
-      this.alphas[i] = Math.min(1, fade * 1.9) * p.alpha;
+      const remaining = p.life / p.maxLife;
+      positionArray[i * 3] = p.x;
+      positionArray[i * 3 + 1] = p.y;
+      positionArray[i * 3 + 2] = p.z;
+      colorArray[i * 3] = p.r;
+      colorArray[i * 3 + 1] = p.g;
+      colorArray[i * 3 + 2] = p.b;
+      sizeArray[i] = p.size * (0.4 + remaining * 0.6);
+      alphaArray[i] = Math.min(1, remaining * 1.9) * p.alpha;
     }
 
     const { attributes } = this.geometry;
@@ -141,14 +155,16 @@ export class Effects {
   constructor(scene) {
     this.scene = scene;
     this.rng = mulberry32(0x51a7c0de);
-    this.sparks = new Pool(scene, SPARKS, THREE.AdditiveBlending, ROUND_FRAG);
-    this.debris = new Pool(scene, DEBRIS, THREE.NormalBlending, SQUARE_FRAG);
-    this.color = new THREE.Color();
-    this.moteData = [];
+    this.sparkTint = new THREE.Color();
 
-    const ringGeometry = new THREE.TorusGeometry(1, 0.028, 5, 48);
+    this.sparks = new ParticlePool(scene, SPARK_CAPACITY, THREE.AdditiveBlending, SOFT_POINT, 'spark-pool');
+    this.debris = new ParticlePool(scene, DEBRIS_CAPACITY, THREE.NormalBlending, SQUARE_POINT, 'debris-pool');
+
+    // A thin tube, because the mesh is scaled by the ring radius; a thick tube
+    // turns into a fat white band once the shockwave grows.
+    const ringGeometry = new THREE.TorusGeometry(1, 0.016, 5, 72);
     this.rings = [];
-    for (let i = 0; i < RINGS; i += 1) {
+    for (let i = 0; i < RING_CAPACITY; i += 1) {
       const mesh = new THREE.Mesh(ringGeometry, new THREE.MeshBasicMaterial({
         color: 0xa8eeff,
         transparent: true,
@@ -159,43 +175,43 @@ export class Effects {
       mesh.visible = false;
       mesh.name = 'shockwave';
       scene.add(mesh);
-      this.rings.push({ mesh, life: 0, maxLife: 1, size: 1, spin: 0, flat: 1 });
+      this.rings.push({ mesh, life: 0, span: 1, radius: 1, twist: 0, flat: 1 });
     }
 
-    this.motes = this.buildMotes();
-    scene.add(this.motes);
+    this.moteField = this.createMotes();
+    scene.add(this.moteField.points);
   }
 
-  buildMotes() {
-    const count = 320;
-    const positions = new Float32Array(count * 3);
-    const colors = new Float32Array(count * 3);
+  createMotes() {
     const rng = this.rng;
-    this.color.setHex(0x9ff0ff);
+    const positions = new Float32Array(MOTE_COUNT * 3);
+    const colors = new Float32Array(MOTE_COUNT * 3);
+    const drift = [];
+    this.sparkTint.setHex(0x9ff0ff);
 
-    for (let i = 0; i < count; i += 1) {
-      const angle = rng() * Math.PI * 2;
+    for (let i = 0; i < MOTE_COUNT; i += 1) {
+      const bearing = rng() * Math.PI * 2;
       const radius = 5 + rng() * 42;
       const mote = {
-        x: Math.cos(angle) * radius,
+        x: Math.cos(bearing) * radius,
         y: -4 + rng() * 76,
-        z: Math.sin(angle) * radius,
+        z: Math.sin(bearing) * radius,
         rise: 0.18 + rng() * 0.6,
         sway: rng() * Math.PI * 2,
       };
-      this.moteData.push(mote);
+      drift.push(mote);
       positions[i * 3] = mote.x;
       positions[i * 3 + 1] = mote.y;
       positions[i * 3 + 2] = mote.z;
-      colors[i * 3] = this.color.r;
-      colors[i * 3 + 1] = this.color.g;
-      colors[i * 3 + 2] = this.color.b;
+      colors[i * 3] = this.sparkTint.r;
+      colors[i * 3 + 1] = this.sparkTint.g;
+      colors[i * 3 + 2] = this.sparkTint.b;
     }
 
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3).setUsage(THREE.DynamicDrawUsage));
-    geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3).setUsage(THREE.DynamicDrawUsage));
-    const material = new THREE.PointsMaterial({
+    geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    const points = new THREE.Points(geometry, new THREE.PointsMaterial({
       size: 0.13,
       vertexColors: true,
       transparent: true,
@@ -203,19 +219,17 @@ export class Effects {
       depthWrite: false,
       blending: THREE.AdditiveBlending,
       sizeAttenuation: true,
-    });
-    const points = new THREE.Points(geometry, material);
+    }));
     points.name = 'motes';
     points.frustumCulled = false;
-    this.moteGeometry = geometry;
-    this.motePositions = positions;
-    return points;
+
+    return { points, geometry, positions, drift };
   }
 
   reset() {
     this.rng = mulberry32(0x51a7c0de);
-    this.sparks.clear();
-    this.debris.clear();
+    this.sparks.wipe();
+    this.debris.wipe();
     for (const ring of this.rings) {
       ring.life = 0;
       ring.mesh.visible = false;
@@ -224,41 +238,41 @@ export class Effects {
 
   emit(x, y, z, options = {}) {
     const rng = this.rng;
-    const speed = options.speed ?? 2;
     const spread = options.spread ?? Math.PI * 2;
-    const angle = (options.angle ?? rng() * Math.PI * 2) + (rng() - 0.5) * spread;
+    const heading = (options.angle ?? rng() * Math.PI * 2) + (rng() - 0.5) * spread;
+    const speed = options.speed ?? 2;
+    const reach = speed * (0.4 + rng() * 0.9);
     const jitter = options.jitter ?? 0.2;
-    const scale = 0.4 + rng() * 0.9;
+    const brightness = options.brightness ?? 1;
 
-    this.color.setHex(options.color ?? 0xffffff);
-    const bright = options.brightness ?? 1;
+    this.sparkTint.setHex(options.color ?? 0xffffff);
 
     const particle = {
       x: x + (rng() - 0.5) * jitter,
       y: y + (rng() - 0.5) * jitter,
       z: z + (rng() - 0.5) * jitter,
-      vx: Math.cos(angle) * speed * scale,
+      vx: Math.cos(heading) * reach,
       vy: (rng() - 0.2) * speed * (options.lift ?? 1),
-      vz: Math.sin(angle) * speed * scale,
+      vz: Math.sin(heading) * reach,
       gravity: options.gravity ?? 4.5,
       drag: options.drag ?? 1.5,
       life: (options.life ?? 0.8) * (0.72 + rng() * 0.56),
       maxLife: options.life ?? 0.8,
       size: (options.size ?? 0.4) * (0.7 + rng() * 0.7),
       alpha: options.alpha ?? 1,
-      r: Math.min(1, this.color.r * bright),
-      g: Math.min(1, this.color.g * bright),
-      b: Math.min(1, this.color.b * bright),
+      r: Math.min(1, this.sparkTint.r * brightness),
+      g: Math.min(1, this.sparkTint.g * brightness),
+      b: Math.min(1, this.sparkTint.b * brightness),
     };
 
-    if (options.debris) this.debris.add(particle);
-    else this.sparks.add(particle);
+    (options.debris ? this.debris : this.sparks).push(particle);
   }
 
   blockBreak(x, y, z, color) {
     for (let i = 0; i < 20; i += 1) {
       this.emit(x + 0.5, y + 0.5, z + 0.5, {
-        color, debris: true, speed: 5.2, life: 0.8, size: 0.36, gravity: 14, drag: 0.7, alpha: 0.95,
+        color, debris: true, speed: 5.2, life: 0.8, size: 0.36,
+        gravity: 14, drag: 0.7, alpha: 0.95,
       });
     }
     for (let i = 0; i < 8; i += 1) {
@@ -287,65 +301,97 @@ export class Effects {
     this.ring(x, y, z, 0xffeeb8, 4.2, 1.2, 0.6);
   }
 
-  /** The signature burst of a gravity flip: a wide two-tone vortex plus three shockwaves. */
+  /**
+   * The gravity-flip vortex.
+   *
+   * Three layers: a helical spiral of fast two-tone sparks, a slow bright core,
+   * and four expanding shockwaves. `ringScale` widens the rings for staged
+   * replays of the burst, without touching the particle count.
+   */
   flipBurst(x, y, z, up, ringScale = 1) {
-    for (let i = 0; i < 150; i += 1) {
-      const angle = this.rng() * Math.PI * 2;
-      const lift = i % 5 === 0 ? -6 : 5 + this.rng() * 11;
-      this.emit(x, y, z, {
-        color: i % 4 === 0 ? 0xffe3a0 : i % 7 === 0 ? 0xffffff : 0x7fe6ff,
-        speed: 3 + this.rng() * 8,
-        life: 0.9 + this.rng() * 0.6,
-        size: 0.36 + this.rng() * 0.4,
-        gravity: -up * lift,
-        drag: 1.1,
-        lift: 0.3,
-        angle,
-        spread: 0.7,
+    const rng = this.rng;
+    const arms = 5;
+
+    // The spiral: particles leave along arm tangents and drift along the flip axis.
+    for (let i = 0; i < 185; i += 1) {
+      const arm = i % arms;
+      const phase = (arm / arms) * Math.PI * 2 + rng() * 0.55;
+      const radius = 0.5 + rng() * 2.6;
+      const speed = 4.5 + rng() * 9.5;
+      const tint = i % 5 === 0 ? 0xffe3a0 : i % 11 === 0 ? 0xffffff : 0x7fe6ff;
+
+      this.emit(x + Math.cos(phase) * radius * 0.4, y, z + Math.sin(phase) * radius * 0.4, {
+        color: tint,
+        angle: phase,
+        spread: 0.5,
+        speed,
+        life: 1.0 + rng() * 0.7,
+        size: 0.3 + rng() * 0.36,
+        gravity: -up * (5 + rng() * 13),
+        drag: 0.9,
+        lift: 0.55,
+        alpha: 0.78,
       });
     }
-    for (let i = 0; i < 40; i += 1) {
+
+    // The core: slower, softer, keeps the middle from going hollow.
+    for (let i = 0; i < 48; i += 1) {
       this.emit(x, y, z, {
-        color: 0xd8fbff, speed: 1.4, life: 0.6, size: 0.3, gravity: 0, drag: 0,
-        lift: 15, spread: 0.8,
+        color: i % 3 === 0 ? 0xffffff : 0xd8fbff,
+        speed: 1.2 + rng() * 1.6,
+        life: 0.55 + rng() * 0.35,
+        size: 0.42 + rng() * 0.5,
+        gravity: 0,
+        drag: 0.2,
+        lift: 4,
+        spread: Math.PI * 2,
+        alpha: 0.9,
       });
     }
-    this.ring(x, y, z, 0xcaf8ff, 9.5 * ringScale, 1.0, 1);
-    this.ring(x, y, z, 0xffe6a8, 6.2 * ringScale, 0.8, 0.7);
-    this.ring(x, y, z, 0x9fe8ff, 13.5 * ringScale, 1.3, 1);
+
+    // Three shockwaves: one tight, one mid, one broad and slow.
+    this.ring(x, y, z, 0xe6fdff, 6.4 * ringScale, 0.95, 1);
+    this.ring(x, y, z, 0xffe6a8, 9.6 * ringScale, 0.85, 0.75);
+    this.ring(x, y, z, 0x9fe8ff, 13.5 * ringScale, 1.2, 1);
   }
 
-  ring(x, y, z, color, size = 4, life = 0.7, flat = 1) {
-    const slot = this.rings.find((ring) => ring.life <= 0) ?? this.rings[0];
+  ring(x, y, z, color, radius = 4, life = 0.7, flat = 1) {
+    const rng = this.rng;
+    const slot = this.rings.find((entry) => entry.life <= 0) ?? this.rings[0];
     slot.life = life;
-    slot.maxLife = life;
-    slot.size = size;
+    slot.span = life;
+    slot.radius = radius;
     slot.flat = flat;
-    slot.spin = (this.rng() - 0.5) * 1.1;
+    slot.twist = (rng() - 0.5) * 1.2;
     slot.mesh.position.set(x, y, z);
-    slot.mesh.rotation.set(flat > 0.9 ? Math.PI / 2 : this.rng() * 1.4, this.rng() * 0.6, 0);
+    slot.mesh.rotation.set(flat > 0.9 ? Math.PI / 2 : rng() * 1.4, rng() * 0.6, 0);
     slot.mesh.material.color.setHex(color);
+    slot.mesh.material.opacity = 0.6;
     slot.mesh.visible = true;
   }
 
   update(dt) {
-    this.sparks.update(dt);
-    this.debris.update(dt);
+    this.sparks.step(dt);
+    this.debris.step(dt);
 
     for (const ring of this.rings) {
       if (ring.life <= 0) continue;
       ring.life -= dt;
-      const t = Math.max(0, ring.life / ring.maxLife);
-      const grow = 0.35 + (1 - t) * 1.15;
-      ring.mesh.scale.set(ring.size * grow, ring.size * grow, ring.size * (1 + ring.flat * 0.6));
-      ring.mesh.material.opacity = t * 0.8;
-      ring.mesh.rotation.z += dt * ring.spin;
+      const t = Math.max(0, ring.life / ring.span);
+      const grow = 0.35 + (1 - t) * 1.2;
+      ring.mesh.scale.set(
+        ring.radius * grow,
+        ring.radius * grow,
+        ring.radius * (1 + ring.flat * 0.7),
+      );
+      ring.mesh.material.opacity = t * 0.62;
+      ring.mesh.rotation.z += dt * ring.twist;
       if (ring.life <= 0) ring.mesh.visible = false;
     }
 
-    const positions = this.motePositions;
-    for (let i = 0; i < this.moteData.length; i += 1) {
-      const mote = this.moteData[i];
+    const { drift, positions, geometry } = this.moteField;
+    for (let i = 0; i < drift.length; i += 1) {
+      const mote = drift[i];
       mote.y += mote.rise * dt;
       mote.sway += dt * 0.6;
       if (mote.y > 80) mote.y = -8;
@@ -353,6 +399,6 @@ export class Effects {
       positions[i * 3 + 1] = mote.y;
       positions[i * 3 + 2] = mote.z + Math.cos(mote.sway * 0.8) * 0.6;
     }
-    this.moteGeometry.attributes.position.needsUpdate = true;
+    geometry.attributes.position.needsUpdate = true;
   }
 }
