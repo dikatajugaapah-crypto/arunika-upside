@@ -1,206 +1,205 @@
 <!doctype html>
-<html lang='en'>
+<html lang="en">
 <head>
-  <meta charset='utf-8'>
-  <meta name='viewport' content='width=device-width, initial-scale=1'>
-  <title>ARUNIKA UPSIDE — a gravity-flip voxel sandbox</title>
-  <meta name='description' content='Two floating isles, one mirrored overhead. Mine, build, flip gravity and bring back twelve sky crystals before the isles drift apart.'>
-  <link rel='icon' href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23060d1c'/%3E%3Cpath d='M16 3l7 10-7 16-7-16z' fill='%238fe9ff'/%3E%3Cpath d='M16 3l7 10H9z' fill='%23e6fdff'/%3E%3C/svg%3E">
-  <link rel='stylesheet' href='./style.css'>
-  <script type='importmap'>{ "imports": { "three": "./vendor/three.module.min.js" } }</script>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ARUNIKA UPSIDE — a gravity-flip voxel sandbox</title>
+<meta name="description" content="Two sky isles, one mirrored overhead. Mine, build, flip gravity, and gather twelve crystals before the pair drifts apart.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230b0816'/%3E%3Cpath d='M16 3l7 11-7 15-7-15z' fill='%239df3d8'/%3E%3Cpath d='M16 3l7 11H9z' fill='%23ffffff'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="./style.css">
+<script type="importmap">{ "imports": { "three": "./vendor/three.module.min.js" } }</script>
 </head>
 <body>
-  <canvas id='scene' aria-label='Arunika Upside voxel world'></canvas>
-  <div id='vignette' aria-hidden='true'></div>
-  <div id='flash' aria-hidden='true'></div>
 
-  <!-- instrument deck: shard count, drift clock, gravity, nearest shard -->
-  <div id='hud' class='hidden'>
-    <header class='instrument-row'>
-      <section class='panel crystal-readout'>
-        <span class='gem' aria-hidden='true'></span>
-        <div class='crystal-text'>
-          <small>SKY CRYSTALS</small>
-          <b id='crystal-count'>0<span>/12</span></b>
-        </div>
-        <div id='crystal-pips' class='pips' aria-hidden='true'></div>
-      </section>
+<canvas id="scene" aria-label="Arunika Upside voxel world"></canvas>
+<div id="vignette" aria-hidden="true"></div>
+<div id="flash" aria-hidden="true"></div>
 
-      <section class='panel clock-readout'>
-        <small>ISLES DRIFT APART IN</small>
-        <b id='timer'>10:00</b>
-        <div class='timer-track'><i id='timer-bar'></i></div>
-        <span id='day-phase' class='day-phase'>DAY</span>
-      </section>
-
-      <section class='panel gravity-readout'>
-        <div id='gravity-row' class='gravity-row'>
-          <span id='gravity-arrow' class='gravity-arrow' aria-hidden='true'>▼</span>
-          <div class='gravity-text'>
-            <small>GRAVITY</small>
-            <b id='gravity-label'>DOWN</b>
-          </div>
-        </div>
-        <div id='gravity-gauge' class='gauge' aria-hidden='true'>
-          <span class='gauge-dot'></span>
-          <i class='gauge-fill'></i>
-          <em>F</em>
-        </div>
-        <div class='isle-text'>
-          <small>STANDING ON</small>
-          <b id='island-name'>LOW ISLE</b>
-        </div>
-      </section>
-
-      <section class='panel compass-readout'>
-        <span class='compass-dial' aria-hidden='true'>
-          <i id='compass-needle'></i>
-          <b>N</b>
-        </span>
-        <div class='compass-text'>
-          <small>NEAREST SHARD</small>
-          <b id='compass-dist'>--</b>
-          <span id='compass-name'>SHRINE CROWN</span>
-        </div>
-      </section>
-    </header>
-
-    <!-- the two-isle scan, painted by hud.js -->
-    <aside class='panel scan-panel' aria-label='Scan of both isles'>
-      <div class='scan-head'>
-        <span>DUAL ISLE SCAN</span>
-        <span class='scan-live'><i></i>LIVE</span>
+<section id="hud" class="hidden" aria-label="Flight instruments">
+  <div class="instrument-row">
+    <article class="panel crystal-readout">
+      <i class="gem" aria-hidden="true"></i>
+      <div class="crystal-text">
+        <small>SKY CRYSTALS</small>
+        <b id="crystal-count">0<span>/12</span></b>
       </div>
-      <canvas id='minimap' width='408' height='276'></canvas>
-      <div class='scan-foot'>
-        <span class='scan-key low'>LOW <b id='map-low-count'>0</b></span>
-        <span class='scan-location'>YOU ARE <b id='map-player'>LOWER</b></span>
-        <span class='scan-key high'>MIRROR <b id='map-high-count'>0</b></span>
+      <div id="crystal-pips" class="pips" aria-hidden="true"></div>
+    </article>
+
+    <article class="panel clock-readout">
+      <small>DRIFT BEGINS IN</small>
+      <b id="timer">10:00</b>
+      <div class="timer-track"><i id="timer-bar"></i></div>
+      <span id="day-phase" class="day-phase">DAY</span>
+    </article>
+
+    <article class="panel gravity-readout">
+      <div id="gravity-row" class="gravity-row">
+        <span id="gravity-arrow" class="gravity-arrow" aria-hidden="true">▼</span>
+        <div class="gravity-text">
+          <small>GRAVITY</small>
+          <b id="gravity-label">DOWN</b>
+        </div>
       </div>
-    </aside>
+      <div id="gravity-gauge" class="gauge" aria-hidden="true">
+        <span class="gauge-dot"></span>
+        <i class="gauge-fill"></i>
+        <em>F</em>
+      </div>
+      <div class="isle-text">
+        <small>STANDING ON</small>
+        <b id="island-name">LOW ISLE</b>
+      </div>
+    </article>
 
-    <section class='panel tally-panel'>
-      <div><small>SCORE</small><b id='score'>0</b></div>
-      <div><small>BUILT</small><b id='built'>0</b></div>
-      <div><small>FLIPS</small><b id='flips'>0</b></div>
-    </section>
+    <article class="panel compass-readout">
+      <span class="compass-dial" aria-hidden="true">
+        <i id="compass-needle"></i>
+        <b>N</b>
+      </span>
+      <div class="compass-text">
+        <small>NEAREST SHARD</small>
+        <b id="compass-dist">--</b>
+        <span id="compass-name">SHRINE CROWN</span>
+      </div>
+    </article>
+  </div>
 
-    <div id='crosshair' aria-hidden='true'>
-      <i class='tick top'></i><i class='tick bottom'></i><i class='tick left'></i><i class='tick right'></i>
-      <i class='dot'></i>
+  <aside class="panel scan-panel" aria-label="Scan of both isles">
+    <div class="scan-head">
+      <span>DUAL ISLE SCAN</span>
+      <span class="scan-live"><i></i>LIVE</span>
+    </div>
+    <canvas id="minimap" width="408" height="276"></canvas>
+    <div class="scan-foot">
+      <span class="scan-key low">LOW <b id="map-low-count">0</b></span>
+      <span class="scan-location">YOU ARE <b id="map-player">LOWER</b></span>
+      <span class="scan-key high">MIRROR <b id="map-high-count">0</b></span>
+    </div>
+  </aside>
+
+  <section class="panel tally-panel">
+    <div><small>SCORE</small><b id="score">0</b></div>
+    <div><small>BUILT</small><b id="built">0</b></div>
+    <div><small>FLIPS</small><b id="flips">0</b></div>
+  </section>
+
+  <div id="crosshair" aria-hidden="true">
+    <i class="tick top"></i>
+    <i class="tick bottom"></i>
+    <i class="tick left"></i>
+    <i class="tick right"></i>
+    <i class="dot"></i>
+  </div>
+
+  <div id="toast" role="status"></div>
+  <div id="flip-banner" aria-live="polite"></div>
+
+  <footer class="dock">
+    <div class="tray">
+      <div id="hotbar"></div>
+      <div class="caption-row">
+        <b id="block-name">Mossgrove</b>
+        <span id="block-blurb">The living turf of the low isle.</span>
+      </div>
+    </div>
+    <div class="legend">
+      <span><i>LMB</i> mine</span>
+      <span><i>RMB</i> build</span>
+      <span><i>F</i> flip</span>
+      <span><i>SPACE</i> jump</span>
+      <span><i>SHIFT</i> sprint</span>
+      <span><i>1–8</i> block</span>
+      <span><i>R</i> restart</span>
+    </div>
+    <div id="hint">CLICK TO TAKE THE SKY</div>
+  </footer>
+</section>
+
+<section id="title" class="sheet" aria-label="Start screen">
+  <div class="edge-mark tl" aria-hidden="true"></div>
+  <div class="edge-mark br" aria-hidden="true"></div>
+
+  <div class="masthead">
+    <p class="eyebrow"><span class="eyebrow-rule"></span>A GRAVITY-FLIP VOXEL SANDBOX</p>
+
+    <h1>ARUNIKA<em>UPSIDE</em></h1>
+
+    <p class="tagline">Two isles hang in a single sky. Walk off the edge and the void
+      refuses to take you — it throws you <b>up</b>, onto the world hanging overhead.</p>
+
+    <div class="twist-bar">
+      <b>THE TWIST</b>
+      <span><i>01</i> Step off any edge.</span>
+      <span><i>02</i> Fall up to the mirror isle.</span>
+      <span><i>03</i> Mine one side, bridge the other.</span>
     </div>
 
-    <div id='toast' role='status'></div>
-    <div id='flip-banner' aria-live='polite'></div>
-
-    <footer class='dock'>
-      <div class='tray'>
-        <div id='hotbar'></div>
-        <div class='caption-row'>
-          <b id='block-name'>Mossgrove</b>
-          <span id='block-blurb'>The living turf of the low isle.</span>
-        </div>
-      </div>
-      <div class='legend'>
-        <span><i>LMB</i> mine</span>
-        <span><i>RMB</i> build</span>
-        <span><i>F</i> flip</span>
-        <span><i>SPACE</i> jump</span>
-        <span><i>SHIFT</i> sprint</span>
-        <span><i>1–8</i> block</span>
-        <span><i>R</i> restart</span>
-      </div>
-      <div id='hint'>CLICK TO TAKE THE SKY</div>
-    </footer>
-  </div>
-
-  <!-- opening card -->
-  <div id='title' class='sheet'>
-    <div class='edge-mark tl' aria-hidden='true'></div>
-    <div class='edge-mark br' aria-hidden='true'></div>
-
-    <div class='masthead'>
-      <div class='eyebrow'><span class='eyebrow-rule'></span>A GRAVITY-FLIP VOXEL SANDBOX</div>
-
-      <h1>ARUNIKA<em>UPSIDE</em></h1>
-
-      <p class='tagline'>Two isles hang in one sky. Step off the edge and you do not fall —
-        the void throws you <b>up</b>, onto the world that hangs overhead.</p>
-
-      <div class='twist-bar'>
-        <b>THE TWIST</b>
-        <span><i>01</i> Walk off any edge.</span>
-        <span><i>02</i> Fall up onto the mirror isle.</span>
-        <span><i>03</i> Mine one side, bridge the other.</span>
-      </div>
-
-      <div class='facts'>
-        <div class='fact'><b>12</b><span>SKY<br>CRYSTALS</span></div>
-        <div class='fact'><b>10:00</b><span>UNTIL THE<br>DRIFT</span></div>
-        <div class='fact'><b>2</b><span>MIRRORED<br>ISLES</span></div>
-        <div class='fact'><b>8</b><span>BLOCKS TO<br>BUILD WITH</span></div>
-      </div>
-
-      <div class='launch-row'>
-        <button id='start-button' type='button'>ENTER THE ISLES</button>
-        <span class='cta-note'>CLICK TO LOOK · ESC TO RELEASE</span>
-      </div>
-
-      <div class='key-grid'>
-        <div><kbd>WASD</kbd><span>walk</span></div>
-        <div><kbd>SPACE</kbd><span>jump</span></div>
-        <div><kbd>F</kbd><span>flip gravity</span></div>
-        <div><kbd>SHIFT</kbd><span>sprint</span></div>
-        <div><kbd>LMB</kbd><span>mine</span></div>
-        <div><kbd>RMB</kbd><span>build</span></div>
-        <div><kbd>1–8</kbd><span>choose block</span></div>
-        <div><kbd>R</kbd><span>restart</span></div>
-      </div>
-
-      <p class='fineprint'>Mine mossgrove and nightbrick, carry what you dig across the gap,
-        and bring back every shard before the isles let go of each other.</p>
+    <div class="facts">
+      <div class="fact"><b>12</b><span>SKY<br>CRYSTALS</span></div>
+      <div class="fact"><b>10:00</b><span>UNTIL THE<br>DRIFT</span></div>
+      <div class="fact"><b>2</b><span>MIRRORED<br>ISLES</span></div>
+      <div class="fact"><b>8</b><span>BLOCKS TO<br>BUILD WITH</span></div>
     </div>
-  </div>
 
-  <!-- run ended -->
-  <div id='fail' class='sheet hidden'>
-    <div class='panel outcome-card'>
-      <div class='eyebrow'><span class='eyebrow-rule'></span><span id='fail-kicker'>RUN ENDED</span><span class='eyebrow-rule'></span></div>
-      <h2 id='fail-title'>LOST TO THE VOID</h2>
-      <p id='fail-reason'>The sky has no floor.</p>
-      <div class='outcome-stats'>
-        <div><b id='fail-crystals'>0/12</b><span>CRYSTALS</span></div>
-        <div><b id='fail-built'>0</b><span>BUILT</span></div>
-        <div><b id='fail-time'>0:00</b><span>SURVIVED</span></div>
-        <div><b id='fail-score'>0</b><span>SCORE</span></div>
-      </div>
-      <button id='retry-button' type='button'>FLIP AGAIN</button>
-      <p class='fineprint'>Press R to restart.</p>
+    <div class="launch-row">
+      <button id="start-button" type="button">ENTER THE ISLES</button>
+      <span class="cta-note">CLICK TO LOOK · ESC TO RELEASE</span>
     </div>
-  </div>
 
-  <!-- all twelve found -->
-  <div id='win' class='sheet hidden'>
-    <div class='panel outcome-card win'>
-      <div class='eyebrow'><span class='eyebrow-rule'></span>THE SKY ANSWERS<span class='eyebrow-rule'></span></div>
-      <h2>ALL TWELVE CRYSTALS</h2>
-      <p>Every shard, from both sides of the sky. The isles hold still for you.</p>
-      <div class='outcome-stats'>
-        <div><b id='win-time'>0:00</b><span>TIME LEFT</span></div>
-        <div><b id='win-built'>0</b><span>BUILT</span></div>
-        <div><b id='win-flips'>0</b><span>FLIPS</span></div>
-        <div><b id='win-score'>0</b><span>SCORE</span></div>
-      </div>
-      <button id='again-button' type='button'>DRIFT AGAIN</button>
-      <p class='fineprint'>Press R to restart.</p>
+    <div class="key-grid">
+      <div><kbd>WASD</kbd><span>walk</span></div>
+      <div><kbd>SPACE</kbd><span>jump</span></div>
+      <div><kbd>F</kbd><span>flip gravity</span></div>
+      <div><kbd>SHIFT</kbd><span>sprint</span></div>
+      <div><kbd>LMB</kbd><span>mine</span></div>
+      <div><kbd>RMB</kbd><span>build</span></div>
+      <div><kbd>1–8</kbd><span>choose block</span></div>
+      <div><kbd>R</kbd><span>restart</span></div>
     </div>
-  </div>
 
-  <div id='loading'>
-    <span class='loading-gem' aria-hidden='true'></span>
-    <span>SHAPING THE ISLES</span>
+    <p class="fineprint">Cut mossgrove and nightbrick, carry what you dig across the gap,
+      and bring home every shard before the isles release each other.</p>
   </div>
+</section>
 
-  <script type='module' src='./src/main.js'></script>
+<section id="fail" class="sheet hidden" aria-label="Run ended">
+  <div class="panel outcome-card">
+    <p class="eyebrow"><span class="eyebrow-rule"></span><span id="fail-kicker">RUN ENDED</span><span class="eyebrow-rule"></span></p>
+    <h2 id="fail-title">LOST TO THE VOID</h2>
+    <p id="fail-reason">The sky has no floor.</p>
+    <div class="outcome-stats">
+      <div><b id="fail-crystals">0/12</b><span>CRYSTALS</span></div>
+      <div><b id="fail-built">0</b><span>BUILT</span></div>
+      <div><b id="fail-time">0:00</b><span>SURVIVED</span></div>
+      <div><b id="fail-score">0</b><span>SCORE</span></div>
+    </div>
+    <button id="retry-button" type="button">FLIP AGAIN</button>
+    <p class="fineprint">Press R to restart.</p>
+  </div>
+</section>
+
+<section id="win" class="sheet hidden" aria-label="All crystals found">
+  <div class="panel outcome-card win">
+    <p class="eyebrow"><span class="eyebrow-rule"></span>THE SKY ANSWERS<span class="eyebrow-rule"></span></p>
+    <h2>ALL TWELVE CRYSTALS</h2>
+    <p>Every shard, gathered from both faces of the sky. The isles hold still for you.</p>
+    <div class="outcome-stats">
+      <div><b id="win-time">0:00</b><span>TIME LEFT</span></div>
+      <div><b id="win-built">0</b><span>BUILT</span></div>
+      <div><b id="win-flips">0</b><span>FLIPS</span></div>
+      <div><b id="win-score">0</b><span>SCORE</span></div>
+    </div>
+    <button id="again-button" type="button">DRIFT AGAIN</button>
+    <p class="fineprint">Press R to restart.</p>
+  </div>
+</section>
+
+<div id="loading">
+  <span class="loading-gem" aria-hidden="true"></span>
+  <span>SHAPING THE ISLES</span>
+</div>
+
+<script type="module" src="./src/main.js"></script>
 </body>
 </html>
